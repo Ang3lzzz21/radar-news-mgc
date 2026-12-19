@@ -46,3 +46,74 @@ Ensuite, le bot tourne tout seul. Au premier passage, il envoie « Radar news MG
 - Le fichier `etat/notifiees.json` garde la liste des news déjà envoyées, pour ne jamais les envoyer deux fois. Le bot le met à jour lui-même.
 
 Ce bot ne donne aucun conseil d'investissement : vérifiez toujours la source avant de trader.
+
+## Atelier d'investissement
+
+`outils/atelier-investissement.html` est une page à part, sans lien avec le bot : elle s'ouvre dans n'importe quel navigateur, sans rien installer. Elle contient trois outils :
+
+- **Position** : combien d'actions ou de contrats prendre selon votre capital, votre risque, votre entrée et votre stop, avec le ratio gain/risque et les niveaux à 1, 2 et 3 R. Pour toutes les actions, les ETF, la crypto et les futures (MES, MNQ, MGC, GC, CL…).
+- **Risque** : 2 000 séries de trades simulées pour voir ce que votre taux de réussite et votre risque par trade peuvent faire au compte.
+- **Croissance** : ce que devient un placement avec des versements mensuels, des frais de gestion et l'inflation.
+
+Vos valeurs restent enregistrées dans votre navigateur. Ce sont des calculs indicatifs, pas un conseil en placement.
+
+## Scanner des Tortues
+
+`tortues.py` applique la stratégie des **Tortues** (Richard Dennis, 1983) aux **503 actions du S&P 500** et à votre liste perso. Il vous écrit sur Telegram quand une action atteint son niveau d'entrée, puis quand elle touche sa sortie ou son stop. Il passe toutes les 30 minutes pendant la séance de New York, du lundi au vendredi, avec les mêmes secrets Telegram que le radar.
+
+### Les règles
+
+| | Système 1 | Système 2 |
+| --- | --- | --- |
+| Entrée (achat) | le cours dépasse le **plus haut des 20 dernières séances** | le cours dépasse le **plus haut des 55 dernières séances** |
+| Sortie | le cours passe sous le **plus bas des 10 dernières séances** | le cours passe sous le **plus bas des 20 dernières séances** |
+| Filtre | cassure sautée si la précédente (achat ou vente) aurait été gagnante | aucun |
+
+- **N** : l'écart moyen d'une séance (ATR sur 20 jours), en dollars.
+- **Stop** : 2 N sous l'entrée.
+- **Ajouts** : une unité de plus tous les ½ N au-dessus de l'entrée, jusqu'à 4 unités.
+- **Unité** : un mouvement de 1 N doit coûter 1 % de votre capital (variable `CAPITAL` ci-dessous).
+
+Le scanner rejoue chaque action sur un an pour savoir si une cassure est une vraie entrée : pas d'alerte si un trade est déjà en cours, ni quand le filtre du système 1 la saute.
+
+### Exemple de message (chiffres fictifs)
+
+```
+🐢 Tortues : 1 nouveau signal
+🟢 ABC · Exemple Corp
+S2 (55 j) : entrée 152,40 · stop 144,10 · sortie sous 139,80
+S1 (20 j) : entrée 152,40 · stop 144,10 · sortie sous 146,25
+Cours 153,10 $ · N 4,15 $ · ajout tous les 2,08 $ · 1 unité = 60 actions
+```
+
+Plus tard, si l'action touche sa sortie : `✅ ABC S1 · plus bas de 10 jours cassé à 161,30 $ · +5,8 % depuis l'entrée du 18/12`.
+
+### Mise en route
+
+1. Les secrets `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` du radar suffisent : rien à ajouter.
+2. **Testez** : onglet Actions, puis **Scanner Tortues**, puis **Run workflow**, et choisissez `test`. Vous recevez un message avec les signaux des deux dernières séances.
+3. Ensuite, il tourne tout seul. Au premier passage, il envoie « Scanner des Tortues en marche », puis seulement les nouveaux signaux.
+
+**Voir ce que le scanner trouve, sans rien envoyer :** Run workflow, puis `diagnostic`. Le journal du passage affiche les signaux et le bilan des trades fictifs sur un an pour chaque système : % de gagnants, gain et perte moyens, espérance par trade en R (R = le risque de 2 N), et les trades encore en cours.
+
+### Réglages
+
+Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, puis **New repository variable** :
+
+| Variable | Valeur | Effet |
+| --- | --- | --- |
+| `CAPITAL` | `25000` | Ajoute la taille d'une unité à chaque signal. |
+| `TORTUES_SYSTEMES` | `2` | Seulement les cassures de 55 jours (moins de signaux, tendances plus longues). `1` pour les 20 jours seulement. Par défaut : les deux. |
+| `TORTUES_SENS` | `les deux` | Ajoute les ventes à découvert : cassure du plus bas de 20 ou 55 jours. Par défaut : achats seulement. |
+| `TORTUES_UNIVERS` | `perso` | Ne suit que votre liste perso, sans le S&P 500. |
+
+**Votre liste perso :** ajoutez vos symboles dans `listes/perso.txt`, un par ligne, au format Yahoo Finance : `SHOP.TO` pour la Bourse de Toronto, `QQQ` pour un ETF, `BTC-USD` pour une crypto.
+
+### Limites
+
+- Les cours viennent de **Yahoo Finance**, un service gratuit et non officiel : ils peuvent avoir quelques minutes de retard, et Yahoo peut bloquer un passage. Le suivant réessaie.
+- Une alerte arrive jusqu'à 30 minutes après la cassure, parfois plus quand GitHub prend du retard. Pendant la séance, la cassure est mesurée sur le plus haut du jour, et le cours peut redescendre sous le niveau avant la clôture : regardez le graphique avant d'agir.
+- La liste du S&P 500 date de décembre 2026. Pour la mettre à jour, remplacez `listes/sp500.csv`.
+- Actions canadiennes : prix et N en dollars canadiens. Crypto : vérifiée seulement pendant les heures du scanner, en semaine.
+- Le bilan sur un an est fictif : il ne compte ni frais ni glissement, et ne garantit rien pour la suite. Ce scanner ne donne aucun conseil d'investissement.
+- Le fichier `etat/tortues.json` garde la liste des signaux déjà envoyés. Le scanner le met à jour lui-même.

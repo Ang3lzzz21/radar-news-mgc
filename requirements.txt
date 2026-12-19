@@ -1,0 +1,2 @@
+# Pour le scanner des Tortues (tortues.py). Le radar (radar.py) n'en a pas besoin.
+yfinance

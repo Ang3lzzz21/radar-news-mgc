@@ -1,0 +1,12 @@
+# Votre liste perso : les actions à surveiller en plus du S&P 500.
+#
+# Un symbole par ligne, au format de Yahoo Finance (cherchez-le sur finance.yahoo.com) :
+#   - actions américaines : PLTR, SOFI, HOOD
+#   - Bourse de Toronto : ajoutez .TO, par exemple SHOP.TO, RY.TO, CNQ.TO
+#   - FNB (ETF) : SPY, QQQ, XIU.TO
+#   - crypto : BTC-USD, ETH-USD
+#
+# Les lignes qui commencent par # sont ignorées. Enlevez le # devant un symbole pour l'activer.
+# SHOP.TO
+# RY.TO
+# QQQ
