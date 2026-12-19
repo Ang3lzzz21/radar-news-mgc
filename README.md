@@ -4,7 +4,7 @@ Un petit bot qui surveille les news qui font bouger l'or (contrat Micro Gold Fut
 
 ## Sources surveillées
 
-- **Google News** : prix de l'or et futures, Fed et Powell, CPI, PCE, emploi. Seulement les médias reconnus (Reuters, Bloomberg, CNBC, Kitco, WSJ, MarketWatch…).
+- **Google News** : prix de l'or et futures, Fed, CPI, PCE, emploi. Seulement les médias reconnus (Reuters, Bloomberg, CNBC, Kitco, WSJ, MarketWatch…).
 - **Google News en français** : cours de l'or.
 - **FinancialJuice** et **investingLive** : fils de news de marché en direct.
 - **Kitco** et **FXStreet**, par Google News.
