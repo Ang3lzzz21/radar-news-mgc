@@ -9,7 +9,7 @@ Applique les règles des Tortues de Richard Dennis (1983) à une liste d'actions
   son stop (2 N).
 
 Lancé par GitHub Actions toutes les 30 minutes pendant la séance de New York.
-Cours : Yahoo Finance (module yfinance), Stooq en secours.
+Cours : Yahoo Finance (module yfinance).
 """
 
 import csv
@@ -22,7 +22,6 @@ import re
 import sys
 import time
 import urllib.parse
-import urllib.request
 from collections import Counter
 from pathlib import Path
 
@@ -76,7 +75,6 @@ ICI = Path(__file__).resolve().parent
 LISTE_SP500 = ICI / "listes" / "sp500.csv"
 LISTE_PERSO = ICI / "listes" / "perso.txt"
 ETAT = ICI / "etat" / "tortues.json"
-UA = "Mozilla/5.0 (compatible; radar-news-mgc/1.0; scanner personnel)"
 SYMBOLE_RE = re.compile(r"[A-Z0-9][A-Z0-9.=-]{0,14}")
 
 
@@ -129,8 +127,19 @@ def _colonnes(df, symbole):
     raise KeyError(symbole)
 
 
+def _telecharger(yf, lot, journal, threads=True):
+    for essai in range(2):
+        try:
+            return yf.download(lot, period="1y", interval="1d", group_by="ticker", auto_adjust=False,
+                               actions=False, threads=threads, progress=False)
+        except Exception as e:  # limite de débit, coupure réseau…
+            journal.append(f"Yahoo ({len(lot)} symboles, essai {essai + 1}) : {type(e).__name__}: {e}"[:300])
+            time.sleep(10)
+    return None
+
+
 def charger_yahoo(symboles, journal):
-    """Un an de séances par symbole, par lots de 80."""
+    """Un an de séances par symbole : par lots de 80, puis un second essai pour les manquants."""
     try:
         import yfinance as yf
     except ImportError:
@@ -138,19 +147,10 @@ def charger_yahoo(symboles, journal):
         return {}
 
     donnees = {}
-    for debut in range(0, len(symboles), 80):
-        lot = symboles[debut:debut + 80]
-        df = None
-        for _ in range(2):
-            try:
-                df = yf.download(lot, period="1y", interval="1d", group_by="ticker", auto_adjust=False,
-                                 actions=False, threads=True, progress=False)
-                break
-            except Exception as e:  # limite de débit, coupure réseau…
-                journal.append(f"Yahoo, lot {debut // 80 + 1} : {type(e).__name__}: {e}"[:300])
-                time.sleep(10)
+
+    def lire(df, lot):
         if df is None or df.empty:
-            continue
+            return
         for s in lot:
             try:
                 b = _barres(_colonnes(df, s))
@@ -158,30 +158,18 @@ def charger_yahoo(symboles, journal):
                 continue
             if len(b) >= 60:
                 donnees[s] = b
+
+    for debut in range(0, len(symboles), 80):
+        lot = symboles[debut:debut + 80]
+        lire(_telecharger(yf, lot, journal), lot)
         time.sleep(1)
+    # Les erreurs passagères (limite de débit, cache de yfinance verrouillé) touchent
+    # quelques symboles : on les redemande un par un.
+    manques = [s for s in symboles if s not in donnees][:60]
+    if manques:
+        time.sleep(3)
+        lire(_telecharger(yf, manques, journal, threads=False), manques)
     return donnees
-
-
-def charger_stooq(symbole):
-    """Secours pour une action américaine que Yahoo n'a pas donnée."""
-    if "." in symbole or "=" in symbole:
-        return None
-    url = "https://stooq.com/q/d/l/?" + urllib.parse.urlencode({"s": symbole.lower() + ".us", "i": "d"})
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        lignes = r.read(3_000_000).decode("utf-8", "replace").strip().splitlines()
-    if not lignes or not lignes[0].lower().startswith("date"):
-        return None
-    barres = []
-    for ligne in lignes[-300:]:
-        p = ligne.split(",")
-        try:
-            o, h, l, c = map(float, p[1:5])
-        except (ValueError, IndexError):
-            continue
-        if h >= l > 0:
-            barres.append({"d": p[0], "o": o, "h": h, "l": l, "c": c})
-    return barres if len(barres) >= 60 else None
 
 
 # ----------------------------------------------------------------------
@@ -262,13 +250,19 @@ def cle(symbole, t):
 # Messages
 # ----------------------------------------------------------------------
 
-def nombre(x):
-    d = 2 if x >= 1 else 4
+def nombre(x, ref=None):
+    """Format français : 2 décimales, 4 sous 1 $ (crypto, actions à quelques cents)."""
+    d = 2 if (x if ref is None else ref) >= 1 else 4
     return f"{x:,.{d}f}".replace(",", "\u00a0").replace(".", ",")
 
 
-def prix(x):
-    return nombre(x) + "\u00a0$"
+def prix(x, ref=None):
+    return nombre(x, ref) + "\u00a0$"
+
+
+def en_r(x, signe=False):
+    t = f"{abs(x):.2f}".replace(".", ",")
+    return ("+" if x >= 0 else "−") + t if signe else ("−" if x < 0 else "") + t
 
 
 def pourcent(x):
@@ -316,13 +310,13 @@ def bloc_entree(symbole, nom, trades, barres):
         entete += " · vente à découvert"
     if t0["date"] != barres[-1]["d"]:
         entete += f" · cassure du {jour(t0['date'])}"
-    lignes = [entete]
+    lignes, c = [entete], barres[-1]["c"]
     for t in trades:
         regle = SYSTEMES[t["systeme"]]
-        lignes.append(f"S{t['systeme']} ({regle['entree']} j) : entrée {nombre(t['entree'])} · stop {nombre(t['stop'])} · "
-                      f"sortie {'sous' if achat else 'au-dessus de'} {nombre(niveau_sortie(barres, t))}")
+        lignes.append(f"S{t['systeme']} ({regle['entree']} j) : entrée {nombre(t['entree'], c)} · stop {nombre(t['stop'], c)} · "
+                      f"sortie {'sous' if achat else 'au-dessus de'} {nombre(niveau_sortie(barres, t), c)}")
     n = t0["N"]
-    lignes.append(f"Cours {prix(barres[-1]['c'])} · N {prix(n)} · ajout tous les {prix(AJOUT_N * n)}" + unite(symbole, n))
+    lignes.append(f"Cours {prix(c)} · N {prix(n, c)} · ajout tous les {prix(AJOUT_N * n, c)}" + unite(symbole, n))
     return "\n".join(lignes)
 
 
@@ -398,17 +392,8 @@ def main():
 
     journal = []
     donnees = charger_yahoo(symboles, journal)
-    nb_yahoo = len(donnees)
-    for s in [s for s in symboles if s not in donnees][:100]:
-        try:
-            b = charger_stooq(s)
-        except Exception as e:
-            journal.append(f"Stooq {s} : {type(e).__name__}: {e}"[:200])
-            b = None
-        if b:
-            donnees[s] = b
     manquants = [s for s in symboles if s not in donnees]
-    print(f"Cours lus : {len(donnees)} sur {len(symboles)} (Yahoo {nb_yahoo}, Stooq {len(donnees) - nb_yahoo}).")
+    print(f"Cours lus : {len(donnees)} sur {len(symboles)} (moins de 60 séances ou symbole inconnu de Yahoo : ignoré).")
     if manquants:
         print("Sans cours : " + ", ".join(manquants[:30]) + (" …" if len(manquants) > 30 else ""))
     for j in journal[:8]:
@@ -424,7 +409,8 @@ def main():
     seance = Counter(b[-1]["d"] for b in donnees.values()).most_common(1)[0][0]
     perime = (datetime.date.fromisoformat(seance) - datetime.timedelta(days=6)).isoformat()
 
-    entrees, sorties, resultats = [], [], {s: [] for s in SYSTEMES_ACTIFS}
+    entrees, sorties = [], []
+    resultats, ouverts = {s: [] for s in SYSTEMES_ACTIFS}, {s: [] for s in SYSTEMES_ACTIFS}
     for s, barres in donnees.items():
         if barres[-1]["d"] < perime:  # cours arrêtés : suspension, radiation…
             continue
@@ -441,8 +427,10 @@ def main():
                         continue
                     if "sortie" in t:
                         resultats[systeme].append((t["sortie"] - t["entree"]) * t["sens"] / (STOP_N * t["N"]))
-                    elif t["date"] in recentes:  # trade toujours ouvert
-                        entrees.append((s, t, barres))
+                    else:  # trade toujours ouvert
+                        ouverts[systeme].append((barres[-1]["c"] - t["entree"]) * t["sens"] / (STOP_N * t["N"]))
+                        if t["date"] in recentes:
+                            entrees.append((s, t, barres))
         except Exception as e:  # une série bizarre ne bloque pas les autres
             print(f"  {s} : analyse impossible ({type(e).__name__}: {e})")
 
@@ -480,17 +468,22 @@ def main():
         for m in messages[:2]:
             print(texte_brut(m)[:2500])
             print()
-        print("Sur un an (trades fictifs fermés, R = risque de 2 N) :")
+        print("Sur un an, trades fictifs (R = risque de 2 N, sans frais ni glissement) :")
         for systeme in SYSTEMES_ACTIFS:
-            r = resultats[systeme]
-            if not r:
-                continue
-            gains, pertes = [x for x in r if x > 0], [x for x in r if x <= 0]
-            moy_g = sum(gains) / len(gains) if gains else 0
-            moy_p = sum(pertes) / len(pertes) if pertes else 0
-            print(f"  Système {systeme} : {len(r)} trades, {round(100 * len(gains) / len(r))} % gagnants, "
-                  f"gain moyen {moy_g:.2f} R, perte moyenne {moy_p:.2f} R, espérance {sum(r) / len(r):+.2f} R par trade.")
-        print(f"Résumé : {len(donnees)} cours lus sur {len(symboles)} (Yahoo {nb_yahoo}), séance du {seance}, "
+            r, o = resultats[systeme], ouverts[systeme]
+            ligne = f"  Système {systeme} : "
+            if r:
+                gains, pertes = [x for x in r if x > 0], [x for x in r if x <= 0]
+                moy_g = sum(gains) / len(gains) if gains else 0
+                moy_p = sum(pertes) / len(pertes) if pertes else 0
+                ligne += (f"{len(r)} fermés, {round(100 * len(gains) / len(r))} % gagnants, gain moyen {en_r(moy_g)} R, "
+                          f"perte moyenne {en_r(moy_p)} R, espérance {en_r(sum(r) / len(r), True)} R par trade")
+            else:
+                ligne += "aucun trade fermé"
+            if o:
+                ligne += f" ; {len(o)} en cours, {en_r(sum(o) / len(o), True)} R en moyenne"
+            print(ligne + ".")
+        print(f"Résumé : {len(donnees)} cours lus sur {len(symboles)}, séance du {seance}, "
               f"{len(ordre)} signal(aux) d'entrée, durée {time.time() - t_debut:.0f} s.")
         return 0
 
