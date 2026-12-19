@@ -285,10 +285,44 @@ def resume(liste, titre):
     return texte if len(texte) < 4000 else texte[:3990] + "…"
 
 
+TOKEN_RE = re.compile(r"\d{6,}:[A-Za-z0-9_-]{30,}")
+
+
+def secrets_telegram():
+    """Lit les deux secrets en tolérant un texte collé en trop ou une inversion."""
+    brut_t = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    brut_c = os.environ.get("TELEGRAM_CHAT_ID", "")
+    m_t, m_c = TOKEN_RE.search(brut_t), TOKEN_RE.search(brut_c)
+    if m_t:
+        token, source_id = m_t.group(0), brut_c
+    elif m_c:  # les deux secrets ont été inversés
+        token, source_id = m_c.group(0), brut_t
+    else:
+        token, source_id = "", brut_c
+    m_id = re.search(r"-?\d{5,}", source_id)
+    return token, (m_id.group(0) if m_id else "")
+
+
+def probleme_secrets():
+    """Décrit ce qui ne va pas dans les secrets, sans jamais afficher leur valeur."""
+    token, chat = secrets_telegram()
+    brut_t = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        forme = "il est vide" if not brut_t else (
+            f"il fait {len(brut_t)} caractères"
+            + ("" if ":" in brut_t else " et n'a pas de deux-points")
+            + (" et ne contient que des chiffres (c'est peut-être votre Id ?)" if brut_t.isdigit() else ""))
+        return ("Le secret TELEGRAM_BOT_TOKEN ne ressemble pas à un token Telegram : " + forme + ". "
+                "Un token a la forme 123456789:AAH… (des chiffres, deux-points, puis environ 35 lettres et chiffres).")
+    if not chat:
+        return "Le secret TELEGRAM_CHAT_ID doit être votre Id Telegram : seulement des chiffres."
+    return ""
+
+
 def envoyer(texte):
-    token = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+    token, chat = secrets_telegram()
     data = urllib.parse.urlencode({
-        "chat_id": os.environ["TELEGRAM_CHAT_ID"].strip(),
+        "chat_id": chat,
         "text": texte,
         "parse_mode": "HTML",
         "disable_web_page_preview": "true",
@@ -300,6 +334,15 @@ def envoyer(texte):
                 return
         except urllib.error.HTTPError as e:
             corps = e.read().decode("utf-8", "replace")[:300]
+            if e.code in (401, 404):
+                raise ErreurTelegram(f"Telegram ne reconnaît pas ce token (code {e.code}). "
+                                     "Recopiez-le depuis BotFather : /mybots, votre bot, API Token.")
+            if e.code == 400 and "chat not found" in corps:
+                raise ErreurTelegram("Telegram ne trouve pas cette conversation (chat not found). Vérifiez votre Id "
+                                     "et appuyez sur « Démarrer » dans la conversation avec votre bot.")
+            if e.code == 403:
+                raise ErreurTelegram("Votre bot n'a pas le droit de vous écrire (code 403). Ouvrez la conversation "
+                                     "avec lui et appuyez sur « Démarrer » (ou débloquez-le).")
             if e.code == 429:
                 try:
                     attente = json.loads(corps)["parameters"]["retry_after"]
@@ -332,7 +375,7 @@ def sauver_etat(etat):
 
 def main():
     maintenant = time.time()
-    telegram_pret = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() and os.environ.get("TELEGRAM_CHAT_ID", "").strip())
+    telegram_pret = bool(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() or os.environ.get("TELEGRAM_CHAT_ID", "").strip())
     mode = (os.environ.get("MODE") or "normal").strip()
 
     news, etats = collecter()
@@ -369,6 +412,11 @@ def main():
         for n in alertes:
             print(f"  [{n['score']}] {n['titre']} ({n['media']}, {depuis(n['date']) or 'date inconnue'})")
         return 0
+
+    souci = probleme_secrets()
+    if souci:
+        print("ERREUR : " + souci)
+        return 1
 
     try:
         if mode == "test":
