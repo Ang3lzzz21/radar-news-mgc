@@ -27,7 +27,8 @@ jobs:
         env:
           MODE: diagnostic
           CAPITAL: "25000"
-        run: python3 tortues.py > sortie.txt 2>&1 || echo "Code de sortie : $?" >> sortie.txt
+        run: |
+          python3 tortues.py > sortie.txt 2>&1 || echo "Code de sortie : $?" >> sortie.txt
 
       - name: Résultat en annotations
         if: always()
