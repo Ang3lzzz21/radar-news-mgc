@@ -393,9 +393,10 @@ def main():
     journal = []
     donnees = charger_yahoo(symboles, journal)
     manquants = [s for s in symboles if s not in donnees]
-    print(f"Cours lus : {len(donnees)} sur {len(symboles)} (moins de 60 séances ou symbole inconnu de Yahoo : ignoré).")
+    print(f"Cours lus : {len(donnees)} sur {len(symboles)}.")
     if manquants:
-        print("Sans cours : " + ", ".join(manquants[:30]) + (" …" if len(manquants) > 30 else ""))
+        print("Ignorés (symbole inconnu de Yahoo ou moins de 60 séances) : "
+              + ", ".join(manquants[:30]) + (" …" if len(manquants) > 30 else ""))
     for j in journal[:8]:
         print("  " + j)
     if len(donnees) < max(1, len(symboles) // 2):
