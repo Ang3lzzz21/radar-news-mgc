@@ -331,6 +331,29 @@ def ligne_sortie(symbole, t):
             f"{pourcent(perf)} depuis l'entrée du {jour(t['date'])}")
 
 
+def exemple_signal(ordre, blocs):
+    """Pour le message de test : un signal détaillé (S2 et S1 à la fois si possible) et comment le lire."""
+    detailles = ordre[:SIGNAUX_DETAILLES]
+    i = next((k for k, (_, (_, trades)) in enumerate(detailles) if len(trades) > 1), 0)
+    achat = detailles[i][0][1] > 0
+    sortie = ("on vend si le cours passe sous ce plus bas" if achat
+              else "on rachète si le cours passe au-dessus de ce plus haut")
+    unite_ = ("• <b>1 unité</b> : la taille pour qu'un mouvement de 1 N coûte 1 % de votre capital" if CAPITAL > 0
+              else "• Pour avoir la taille d'une unité, ajoutez la variable <code>CAPITAL</code> dans GitHub (voir le README)")
+    return "\n".join([
+        "<b>Exemple de signal, tel que vous le recevrez :</b>",
+        "",
+        blocs[i],
+        "",
+        "<i>Comment le lire :</i>",
+        "• <b>entrée</b> : le niveau cassé, ou l'ouverture si le cours a ouvert au-delà",
+        f"• <b>stop</b> : 2 N {'sous' if achat else 'au-dessus de'} l'entrée",
+        f"• <b>sortie</b> : {sortie} (10 séances pour S1, 20 pour S2)",
+        "• <b>N</b> : l'écart moyen d'une séance ; une unité de plus à chaque ½ N en votre faveur, jusqu'à 4",
+        unite_,
+    ])
+
+
 def decouper(titre, blocs, sep="\n\n", limite=3800):
     """Regroupe les blocs en messages Telegram de taille raisonnable."""
     messages, courant = [], titre
@@ -504,11 +527,16 @@ def main():
             texte = (f"🧪 <b>Test du scanner des Tortues</b>\nLa connexion à Telegram fonctionne. "
                      f"{len(donnees)} actions lues, séance du {jour(seance)}.")
             if ordre:
-                texte += "\n\nSignaux des deux dernières séances : " + ", ".join(lien(s) for (s, _, _), _ in ordre[:30])
+                texte += ("\n\nSignaux des deux dernières séances : " + ", ".join(lien(s) for (s, _, _), _ in ordre[:30])
+                          + (" …" if len(ordre) > 30 else ""))
+                messages_test = decouper(texte, [exemple_signal(ordre, blocs)])
             else:
-                texte += "\nAucun signal sur les deux dernières séances."
-            envoyer(texte)
-            print("Message de test envoyé.")
+                texte += ("\nAucun signal sur les deux dernières séances : l'exemple de signal détaillé "
+                          "s'affichera au prochain test qui en trouve un.")
+                messages_test = [texte]
+            for m in messages_test:
+                envoyer(m)
+            print("Message de test envoyé" + (f" ({len(messages_test)} messages)." if len(messages_test) > 1 else "."))
             return 0
 
         maintenant = time.time()
