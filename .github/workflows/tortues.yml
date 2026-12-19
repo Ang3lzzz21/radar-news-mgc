@@ -1,0 +1,65 @@
+name: Scanner Tortues
+
+on:
+  schedule:
+    # Toutes les 30 minutes du lundi au vendredi, de 13 h 07 à 21 h 37 UTC :
+    # la séance de New York (9 h 30 à 16 h, heure de l'Est), été comme hiver.
+    # Minutes 7 et 37 : à l'heure pile, GitHub prend souvent du retard.
+    - cron: "7,37 13-21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal ; test = message d'essai sur Telegram ; diagnostic = détail, rien n'est envoyé"
+        type: choice
+        options: [normal, test, diagnostic]
+        default: normal
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tortues
+  cancel-in-progress: false
+
+jobs:
+  scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Installer yfinance
+        run: pip install -q -U -r requirements.txt
+
+      - name: Chercher les signaux des Tortues
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CAPITAL: ${{ vars.CAPITAL }}
+          TORTUES_SYSTEMES: ${{ vars.TORTUES_SYSTEMES }}
+          TORTUES_SENS: ${{ vars.TORTUES_SENS }}
+          TORTUES_UNIVERS: ${{ vars.TORTUES_UNIVERS }}
+          MODE: ${{ inputs.mode || 'normal' }}
+        run: python3 tortues.py
+
+      - name: Mémoriser les signaux envoyés
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$(git status --porcelain -- etat)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add etat
+            git commit -q -m "Tortues : signaux envoyés"
+            remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            for essai in 1 2 3; do
+              git pull -q --rebase "$remote" "$GITHUB_REF_NAME" && git push -q "$remote" "HEAD:$GITHUB_REF_NAME" && break
+              sleep $((essai * 10))
+            done
+          fi
