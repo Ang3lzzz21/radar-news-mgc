@@ -91,7 +91,7 @@ Plus tard, si l'action touche sa sortie : `✅ ABC S1 · plus bas de 10 jours ca
 ### Mise en route
 
 1. Les secrets `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` du radar suffisent : rien à ajouter.
-2. **Testez** : onglet Actions, puis **Scanner Tortues**, puis **Run workflow**, et choisissez `test`. Vous recevez un message avec les signaux des deux dernières séances.
+2. **Testez** : onglet Actions, puis **Scanner Tortues**, puis **Run workflow**, et choisissez `test`. Vous recevez un message avec les signaux des deux dernières séances, et l'un d'eux en détail avec la façon de le lire.
 3. Ensuite, il tourne tout seul. Au premier passage, il envoie « Scanner des Tortues en marche », puis seulement les nouveaux signaux.
 
 **Voir ce que le scanner trouve, sans rien envoyer :** Run workflow, puis `diagnostic`. Le journal du passage affiche les signaux et le bilan des trades fictifs sur un an pour chaque système : % de gagnants, gain et perte moyens, espérance par trade en R (R = le risque de 2 N), et les trades encore en cours.
