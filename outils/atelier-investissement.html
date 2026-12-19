@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atelier d'investissement</title>
+<meta name="claude:search" content="Atelier d'investissement en trois outils : calculateur de taille de position pour actions, ETF, crypto et contrats futures (MES, MNQ, MGC…), simulateur Monte-Carlo du risque d'une stratégie, et croissance d'un placement avec versements mensuels, frais et inflation. On entre capital, risque, entrée, stop et objectif pour obtenir la quantité, le ratio gain/risque et les niveaux en R. Style rapport annuel blanc, noir et vermillon. Aussi appelé position size calculator, risk of ruin ou compound interest calculator.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Sofia+Sans+Condensed:wght@600;800&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#120d0b);
+--ink:light-dark(#0b0b0b,#f4efeb);
+--mut:light-dark(#575757,#aba09a);
+--line:light-dark(#e3e3e3,#2d221d);
+--line2:light-dark(#b5b5b5,#58473e);
+--acc:#ff4a1c;--on:#0b0b0b;
+--hd:"Sofia Sans Condensed","Roboto Condensed","Arial Narrow",sans-serif;
+--tx:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:72px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--tx);overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin-inline:auto}
+h1,h2,h3{font-family:var(--hd);font-weight:800;line-height:1.05;margin:0}
+h1{font-size:clamp(36px,6vw,52px)}
+h2{font-size:clamp(26px,3vw,32px);margin-bottom:16px}
+h3{font-size:clamp(28px,3.6vw,42px)}
+p{margin:0}
+.lede{color:var(--mut);max-width:66ch;margin-top:8px}
+.top{padding-bottom:0}
+.tabs{display:flex;flex-wrap:wrap;gap:0 28px;margin-top:22px;border-bottom:1.5px solid var(--line)}
+.tabs a{display:inline-flex;align-items:center;min-height:48px;color:var(--ink);text-decoration:none;font-weight:600;font-size:17px;border-bottom:4px solid transparent;margin-bottom:-1.5px}
+.tabs a[aria-current=page]{border-bottom-color:var(--acc)}
+a:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.view{display:none}.view.on{display:block}
+.pos{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:start}
+@media(max-width:860px){.pos{grid-template-columns:minmax(0,1fr)}}
+fieldset{border:0;margin:0;padding:0}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:16px 14px}
+.fields.row{align-items:end}
+.f{display:flex;flex-direction:column;gap:6px}
+.f.wide{grid-column:1/-1}
+.f>label,.seg legend{font-size:14px;font-weight:600;color:var(--mut)}
+input,select{font:500 16px/1.2 var(--tx);color:var(--ink);background:var(--bg);border:1.5px solid var(--line2);border-radius:3px;height:46px;padding:0 12px;width:100%}
+input::placeholder{color:var(--mut);opacity:.75}
+.seg{display:flex;flex-wrap:wrap;margin-bottom:18px}
+.seg legend{margin-bottom:6px;padding:0}
+.seg label,.mini label{position:relative;cursor:pointer}
+.seg label{flex:1 1 auto}
+.seg input,.mini input{position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.seg span{display:flex;align-items:center;justify-content:center;min-height:46px;padding:0 14px;border:1.5px solid var(--ink);margin-left:-1.5px;font-weight:600;white-space:nowrap}
+.seg label:first-of-type span{margin-left:0}
+.seg input:checked+span,.mini input:checked+span{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+span,.mini input:focus-visible+span{outline:3px solid var(--acc);outline-offset:2px;position:relative}
+.combo{display:flex}
+.combo>input{border-top-right-radius:0;border-bottom-right-radius:0}
+.mini{display:flex}
+.mini span{display:flex;align-items:center;justify-content:center;width:46px;height:46px;border:1.5px solid var(--line2);border-left:0;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{min-height:44px;padding:0 12px;font-size:14px;background:transparent;color:var(--ink);border:1.5px solid var(--line2);border-radius:22px}
+button{font:600 16px/1 var(--tx);min-height:46px;padding:0 18px;border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);border-radius:3px;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink)}
+button:disabled{opacity:.4;cursor:default}
+.act{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:18px}
+details{margin-top:18px;border-top:1.5px solid var(--line)}
+summary{cursor:pointer;font-weight:600;min-height:48px;display:flex;align-items:center}
+.chk{display:flex;align-items:center;gap:10px;min-height:46px;font-weight:600;align-self:end}
+.chk input{width:22px;height:22px;accent-color:var(--acc)}
+.hint{font-size:14px;color:var(--mut);margin-top:14px}
+.act .hint{margin-top:0}
+.hero{background:var(--acc);color:var(--on);padding:18px 22px 22px}
+.hero p:first-child{font-weight:600}
+.big{font:800 clamp(64px,10vw,112px)/1 var(--hd);margin:6px 0 8px;font-variant-numeric:tabular-nums}
+.big small{font-size:.36em;font-weight:600;margin-left:.2em}
+.kp{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));margin:0;border-top:2px solid var(--ink)}
+.kp div{padding:12px 14px 12px 0;border-bottom:1px solid var(--line)}
+.kp dt{font-size:14px;color:var(--mut)}
+.kp dd{margin:2px 0 0;font:800 30px/1.1 var(--hd)}
+.kp dd small,.figs dd small{display:block;font:400 14px/1.4 var(--tx);color:var(--mut);margin-top:4px}
+.lad{display:grid;grid-template-columns:auto auto minmax(36px,1fr) auto;column-gap:14px;margin-top:22px;font-size:15px;font-variant-numeric:tabular-nums}
+.lad>div{padding:9px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;white-space:nowrap}
+.lad .h{font-size:13px;color:var(--mut);font-weight:600;padding-top:0}
+.lad .n{font-weight:600}
+.lad .e{font-weight:700}
+.lad .r{justify-content:flex-end;font-weight:600}
+.lad .bar{position:relative}
+.lad .bar::before{content:"";position:absolute;left:50%;top:0;bottom:-1px;border-left:1.5px solid var(--line2)}
+.lad .bar i{position:absolute;top:50%;height:14px;margin-top:-7px}
+.lad .bar i.l{right:50%;background:var(--acc)}
+.lad .bar i.g{left:50%;background:var(--ink)}
+.notes{margin:18px 0 0;padding:0;list-style:none}
+.notes li{padding:10px 0 10px 20px;border-bottom:1px solid var(--line);position:relative;max-width:70ch}
+.notes li::before{content:"";position:absolute;left:0;top:19px;width:8px;height:8px;background:var(--acc)}
+pre{white-space:pre-wrap;font:15px/1.5 var(--tx);background:transparent;border:1.5px solid var(--line2);padding:12px 14px;margin:12px 0 0;user-select:all}
+.finding{margin-top:30px;max-width:28ch}
+.sub{margin-top:10px;color:var(--mut);max-width:70ch}
+.bleed{margin-left:calc(-1*max(5vw,16px,env(safe-area-inset-left,0px)));margin-right:calc(-1*max(5vw,16px,env(safe-area-inset-right,0px)));margin-top:22px}
+.bleed svg{display:block;width:100%;height:clamp(260px,38vw,440px);font:13px var(--tx)}
+svg text{fill:var(--mut)}
+svg .ink{fill:var(--ink)}
+svg .oa{fill:var(--on)}
+svg .inv{fill:var(--bg)}
+svg .halo{paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+.figs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:22px 32px;margin:26px 0 0}
+.figs dt{font-size:14px;color:var(--mut)}
+.figs dd{margin:4px 0 0;font:800 clamp(32px,4.2vw,46px)/1.02 var(--hd)}
+.figs .key dd{color:var(--acc)}
+.foot{border-top:1.5px solid var(--line);color:var(--mut);font-size:14px}
+.chips .hint{align-self:center;margin:0 4px 0 0}
+.peek{position:fixed;left:0;right:0;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;width:100%;min-height:52px;padding:10px max(5vw,16px);border:0;border-radius:0;background:var(--acc);color:var(--on);font:600 15px/1.3 var(--tx);text-align:left}
+.peek b{font:800 24px/1 var(--hd)}
+</style>
+</head>
+<body>
+<header class="band top">
+<div class="wrap">
+<h1>Atelier d'investissement</h1>
+<p class="lede">Combien acheter, ce que votre stratégie risque, ce que votre épargne peut devenir. Pour toutes les actions, les ETF, la crypto et les contrats futures.</p>
+<nav class="tabs" aria-label="Outils">
+<a href="#position" id="n-position">Position</a>
+<a href="#simulation" id="n-simulation">Risque</a>
+<a href="#croissance" id="n-croissance">Croissance</a>
+</nav>
+</div>
+</header>
+
+<main>
+<section class="band view" id="v-position" aria-labelledby="t-pos">
+<div class="wrap pos">
+<form id="f-pos" autocomplete="off" novalidate>
+<h2 id="t-pos">Taille de position</h2>
+<fieldset class="seg">
+<legend>Actif</legend>
+<label><input type="radio" name="p-type" id="p-type-actions" value="actions"><span>Actions / ETF</span></label>
+<label><input type="radio" name="p-type" id="p-type-futures" value="futures"><span>Futures</span></label>
+<label><input type="radio" name="p-type" id="p-type-crypto" value="crypto"><span>Crypto</span></label>
+</fieldset>
+<div class="fields">
+<div class="f wide" id="w-contract"><label for="p-contract">Contrat</label><select id="p-contract"></select></div>
+<div class="f" id="w-sym"><label for="p-sym">Symbole</label><input id="p-sym" autocapitalize="characters" spellcheck="false" maxlength="12"></div>
+<div class="f"><label for="p-cap">Capital du compte ($)</label><input id="p-cap" inputmode="decimal"></div>
+<div class="f"><label for="p-risk">Risque max par trade</label><div class="combo"><input id="p-risk" inputmode="decimal"><span class="mini"><label title="En % du capital"><input type="radio" name="p-rmode" id="p-rmode-pct" value="pct" aria-label="En pourcentage du capital"><span>%</span></label><label title="En dollars"><input type="radio" name="p-rmode" id="p-rmode-usd" value="usd" aria-label="En dollars"><span>$</span></label></span></div></div>
+<div class="f"><label for="p-entry">Prix d'entrée</label><input id="p-entry" inputmode="decimal"></div>
+<div class="f"><label for="p-stop">Stop</label><input id="p-stop" inputmode="decimal"><div class="chips" id="c-stop"></div></div>
+<div class="f"><label for="p-target">Objectif (facultatif)</label><input id="p-target" inputmode="decimal"><div class="chips" id="c-target"></div></div>
+<div class="f"><label for="p-fee" id="l-fee">Frais aller-retour</label><input id="p-fee" inputmode="decimal"></div>
+</div>
+<details>
+<summary>Réglages avancés</summary>
+<div class="fields">
+<div class="f" id="w-pv"><label for="p-pv">Valeur d'un point ($)</label><input id="p-pv" inputmode="decimal"></div>
+<div class="f" id="w-tick"><label for="p-tick">Pas de cotation</label><input id="p-tick" inputmode="decimal"></div>
+<div class="f"><label for="p-slip">Glissement au stop (en prix)</label><input id="p-slip" inputmode="decimal"></div>
+<div class="f" id="w-lev"><label for="p-lev" id="l-lev">Pouvoir d'achat (× capital)</label><input id="p-lev" inputmode="decimal"></div>
+<div class="f" id="w-margin"><label for="p-margin">Marge par contrat ($)</label><input id="p-margin" inputmode="decimal" placeholder="selon votre courtier"></div>
+<label class="chk" id="w-frac"><input type="checkbox" id="p-frac"> Fractions d'action</label>
+</div>
+</details>
+<p class="hint" id="p-sample">Valeurs d'exemple : tapez les vôtres, elles restent enregistrées sur cet appareil.</p>
+</form>
+<div class="out">
+<div class="hero" aria-live="polite"><p id="o-dir">Résultat</p><p class="big"><span id="o-qty">—</span><small id="o-unit"></small></p><p id="o-sub"></p></div>
+<dl class="kp" id="o-kpis"></dl>
+<div class="lad" id="o-lad"></div>
+<ul class="notes" id="o-notes"></ul>
+<div class="act"><button type="button" id="b-copy">Copier le plan</button><button type="button" class="ghost" id="b-rpos">Réinitialiser</button><span class="hint" id="o-copied" role="status"></span></div>
+<pre id="o-plan" hidden></pre>
+</div>
+</div>
+</section>
+
+<section class="band view" id="v-simulation" aria-labelledby="t-sim">
+<div class="wrap">
+<h2 id="t-sim">Simulateur de risque</h2>
+<p class="lede">2 000 séries de trades tirées au hasard avec vos chiffres. Un trade gagnant rapporte le gain moyen fois le risque, un perdant coûte le risque, en % du compte du moment.</p>
+<form id="f-sim" class="fields row" autocomplete="off" novalidate style="margin-top:20px">
+<div class="f"><label for="s-cap">Capital de départ ($)</label><input id="s-cap" inputmode="decimal"></div>
+<div class="f"><label for="s-win">Taux de réussite (%)</label><input id="s-win" inputmode="decimal"></div>
+<div class="f"><label for="s-rr">Gain moyen (en R)</label><input id="s-rr" inputmode="decimal"></div>
+<div class="f"><label for="s-risk">Risque par trade (%)</label><input id="s-risk" inputmode="decimal"></div>
+<div class="f"><label for="s-n">Nombre de trades</label><input id="s-n" inputmode="numeric"></div>
+<div class="f"><label for="s-dd">Baisse à surveiller (%)</label><input id="s-dd" inputmode="decimal"></div>
+</form>
+<div class="act"><button type="button" id="b-from">Reprendre mon trade</button><button type="button" class="ghost" id="b-rerun">Nouveau tirage</button><button type="button" class="ghost" id="b-rsim">Réinitialiser</button></div>
+<p class="hint" id="s-note" role="status"></p>
+<h3 class="finding" id="s-head"></h3>
+<p class="sub" id="s-sub"></p>
+</div>
+<div class="bleed"><svg id="s-chart" role="img" aria-label="Éventail des résultats possibles du compte au fil des trades"></svg></div>
+<div class="wrap"><dl class="figs" id="s-figs"></dl></div>
+</section>
+
+<section class="band view" id="v-croissance" aria-labelledby="t-gro">
+<div class="wrap">
+<h2 id="t-gro">Croissance d'un placement</h2>
+<p class="lede">Un montant de départ, un versement chaque mois, un rendement moyen : ce que devient l'argent avec les intérêts composés.</p>
+<form id="f-gro" class="fields row" autocomplete="off" novalidate style="margin-top:20px">
+<div class="f"><label for="g-start">Montant de départ ($)</label><input id="g-start" inputmode="decimal"></div>
+<div class="f"><label for="g-month">Versement mensuel ($)</label><input id="g-month" inputmode="decimal"></div>
+<div class="f"><label for="g-rate">Rendement annuel (%)</label><input id="g-rate" inputmode="decimal"></div>
+<div class="f"><label for="g-years">Durée (années)</label><input id="g-years" inputmode="numeric"></div>
+<div class="f"><label for="g-fee">Frais de gestion (%/an)</label><input id="g-fee" inputmode="decimal"></div>
+<div class="f"><label for="g-infl">Inflation (%/an)</label><input id="g-infl" inputmode="decimal"></div>
+</form>
+<div class="act"><div class="chips" id="c-rate"></div><button type="button" class="ghost" id="b-rgro">Réinitialiser</button></div>
+<h3 class="finding" id="g-head"></h3>
+<p class="sub" id="g-sub"></p>
+</div>
+<div class="bleed"><svg id="g-chart" role="img" aria-label="Valeur du placement année après année : versements et gains"></svg></div>
+<div class="wrap"><dl class="figs" id="g-figs"></dl><p class="hint">Rendement supposé constant : dans la réalité, il varie d'une année à l'autre et peut être négatif. Versements en fin de mois, frais retirés du rendement chaque année.</p></div>
+</section>
+</main>
+
+<button type="button" class="peek" id="peek" hidden aria-label="Voir le résultat du calcul"><b id="pk-q"></b><span id="pk-s"></span></button>
+
+<footer class="band foot"><div class="wrap"><p>Calculs indicatifs, pas un conseil en placement. Vérifiez les spécifications des contrats, la marge et les frais auprès de votre courtier.</p></div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const NF={};
+const nf=(d,min)=>{const k=d+'/'+min;return NF[k]||(NF[k]=new Intl.NumberFormat('fr-CA',{minimumFractionDigits:min??d,maximumFractionDigits:d}));};
+const fmt=(x,d=0)=>nf(d).format(x).replace('-','−');
+const num=s=>{const t=String(s??'').replace(/[\s\u00a0\u202f$%]/g,'').replace(',','.');return t===''?NaN:Number(t);};
+const money=(x,d=2)=>fmt(x,d)+'\u00a0$';
+const signed=(x,d=2)=>(x>0?'+':x<0?'−':'')+fmt(Math.abs(x),d)+'\u00a0$';
+const pct=(x,d=1)=>fmt(x,d)+'\u00a0%';
+const cm=v=>v>=1e6?fmt(v/1e6,1)+'\u00a0M$':v>=1e4?fmt(v/1e3)+'\u00a0k$':fmt(v)+'\u00a0$';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const decs=t=>{const s=String(t);if(s.includes('e-'))return +s.split('e-')[1];const i=s.indexOf('.');return i<0?0:s.length-i-1;};
+const field=(x,d)=>x.toFixed(d).replace('.',',');
+const rnd=(x,t)=>Math.round(x/t)*t;
+const clone=o=>JSON.parse(JSON.stringify(o));
+
+// Contrats futures CME : valeur d'un point de prix ($) et pas de cotation.
+const FUT=[
+['Indices','MES','Micro E-mini S&P 500',5,0.25],
+['Indices','ES','E-mini S&P 500',50,0.25,'MES'],
+['Indices','MNQ','Micro E-mini Nasdaq-100',2,0.25],
+['Indices','NQ','E-mini Nasdaq-100',20,0.25,'MNQ'],
+['Indices','MYM','Micro E-mini Dow',0.5,1],
+['Indices','YM','E-mini Dow',5,1,'MYM'],
+['Indices','M2K','Micro E-mini Russell 2000',5,0.1],
+['Indices','RTY','E-mini Russell 2000',50,0.1,'M2K'],
+['Métaux','MGC','Micro Gold, 10 oz',10,0.1],
+['Métaux','GC','Gold, 100 oz',100,0.1,'MGC'],
+['Métaux','SIL','Micro Silver, 1 000 oz',1000,0.005],
+['Métaux','SI','Silver, 5 000 oz',5000,0.005,'SIL'],
+['Énergie','MCL','Micro WTI, 100 barils',100,0.01],
+['Énergie','CL','WTI, 1 000 barils',1000,0.01,'MCL'],
+['Énergie','NG','Gaz naturel, 10 000 MMBtu',10000,0.001],
+['Crypto','MBT','Micro Bitcoin, 0,1 BTC',0.1,5],
+['Devises','6E','Euro FX, 125 000 €',125000,0.00005]
+].map(([g,c,n,pv,tick,micro])=>({g,c,n,pv,tick,micro}));
+FUT.push({g:'Autre',c:'AUTRE',n:'Autre contrat (valeur du point à saisir)',custom:true});
+
+const KEY='atelier-investissement-v1',VIEWS=['position','simulation','croissance'];
+const DEF={tab:'position',type:'actions',cap:'25000',risk:'1',rmode:'pct',
+t:{actions:{sym:'',entry:'50,00',stop:'48,50',target:'54,00',fee:'0',slip:'0',lev:'1',frac:false},
+futures:{c:'MGC',entry:'4210,0',stop:'4198,0',target:'4240,0',fee:'1,50',slip:'0',margin:'',pv:'10',tick:'0,1'},
+crypto:{sym:'BTC',entry:'95000',stop:'92500',target:'102500',fee:'0,2',slip:'0',lev:'1'}},
+s:{cap:'25000',win:'45',rr:'2',risk:'1',n:'100',dd:'25',seed:1},
+g:{start:'10000',month:'500',rate:'7',years:'25',fee:'0,25',infl:'2'}};
+function merge(d,s){if(!s||typeof s!=='object'||Array.isArray(s))return clone(d);const o={};for(const k in d){const a=d[k],b=s[k];o[k]=a&&typeof a==='object'?merge(a,b):typeof b===typeof a?b:a;}return o;}
+
+let st=clone(DEF),posRes=null,simRes=null,groRes=null,simTimer=0,saveTimer=0,booted=false,sample=true;
+const HOT=window.claude&&window.claude.hot;
+function save(){try{HOT&&HOT.snapshot&&HOT.snapshot(()=>st);}catch(e){}clearTimeout(saveTimer);saveTimer=setTimeout(()=>{try{localStorage.setItem(KEY,JSON.stringify(st));}catch(e){}},250);}
+
+// ---------- Taille de position ----------
+const preset=()=>FUT.find(f=>f.c===st.t.futures.c)||FUT.find(f=>f.c==='MGC');
+function specs(){
+  const T=st.t[st.type],e=num(T.entry);
+  if(st.type==='futures'){const p=preset(),pv=p.custom?num(T.pv):p.pv,tick=p.custom?num(T.tick):p.tick;return{pv,tick,dec:tick>0?Math.min(6,decs(tick)):2,micro:p.micro?FUT.find(f=>f.c===p.micro):null};}
+  const tick=st.type==='crypto'?(e<1?0.000001:0.01):(e<1?0.0001:0.01);
+  return{pv:1,tick,dec:decs(tick),micro:null};
+}
+const qdec=()=>st.type==='futures'?0:st.type==='crypto'?6:(st.t.actions.frac?4:0);
+const qfmt=q=>nf(qdec(),0).format(q);
+function unit(q){if(st.type==='futures')return q>=2?'contrats':'contrat';if(st.type==='crypto'){const s=(st.t.crypto.sym||'').trim().toUpperCase();return s||(q>=2?'unités':'unité');}return q>=2?'actions':'action';}
+function symbol(){return st.type==='futures'?(preset().custom?'':preset().c):(st.t[st.type].sym||'').trim().toUpperCase();}
+
+function position(p){
+  const o={ok:false,notes:[]};
+  if(!(p.cap>0)){o.err='Indiquez le capital du compte.';return o;}
+  if(!(p.risk>0)){o.err='Indiquez le risque maximum par trade.';return o;}
+  if(!(p.entry>0)){o.err="Indiquez le prix d'entrée.";return o;}
+  if(!(p.stop>0)){o.err='Indiquez le prix du stop.';return o;}
+  if(p.stop===p.entry){o.err="Le stop doit être différent du prix d'entrée.";return o;}
+  if(!(p.pv>0&&p.tick>0)){o.err="Indiquez la valeur d'un point et le pas de cotation du contrat (réglages avancés).";return o;}
+  const{type,cap,entry,stop,pv,tick}=p,long=stop<entry,sg=long?1:-1,dist=Math.abs(entry-stop);
+  const slip=Math.max(0,p.slip||0),fee=Math.max(0,p.fee||0);
+  const budget=p.rmode==='usd'?p.risk:cap*p.risk/100;
+  const feeU=type==='futures'?fee:type==='crypto'?entry*fee/100:0,feeF=type==='actions'?fee:0;
+  const costU=(dist+slip)*pv+feeU,m=10**p.qd,fl=x=>Math.floor(x*m+1e-6)/m;
+  const qRisk=Math.max(0,fl((budget-feeF)/costU));
+  let qCap=Infinity,why='';
+  if(type==='futures'){if(p.margin>0){qCap=Math.floor(cap/p.margin+1e-9);why='marge';}}
+  else{qCap=fl(cap*(p.lev>0?p.lev:1)/entry);why='achat';}
+  const qty=Math.min(qRisk,qCap),risk=qty>0?qty*costU+feeF:0;
+  const t=p.target,tOk=t>0&&(long?t>entry:t<entry);
+  const gain=pr=>qty*(Math.abs(pr-entry)*pv-feeU)-feeF;
+  const reward=tOk&&qty>0?gain(t):NaN;
+  const rr=reward>0&&risk>0?reward/risk:NaN,be=reward>0?risk/(risk+reward):NaN;
+  const notional=qty*entry*pv;
+  const lv=[{n:'Stop',price:stop,pnl:-risk,k:-1},{n:'Entrée',price:entry,pnl:0,k:0}];
+  for(const k of[1,2,3]){const pr=rnd(entry+sg*k*dist,tick);lv.push({n:'+'+k+' R',price:pr,pnl:gain(pr),k});}
+  if(tOk){const same=lv.find(l=>l.k>0&&Math.abs(l.price-t)<tick/2);if(same){same.n='Objectif · '+same.k+' R';same.pnl=reward;}else lv.push({n:'Objectif',price:t,pnl:reward,k:9});}
+  lv.sort((a,b)=>b.price-a.price);
+  Object.assign(o,{ok:true,long,qty,qRisk,qCap,budget,risk,riskPct:risk/cap*100,reward,rr,be,tOk,notional,expo:notional/cap,dist,distPct:dist/entry*100,ticks:Math.round(dist/tick),tickVal:tick*pv,entry,stop,target:t,levels:lv,dec:p.dec});
+  const N=o.notes;
+  if(t>0&&!tOk)N.push("L'objectif est du mauvais côté de l'entrée : il n'est pas pris en compte.");
+  if(qty===0){
+    if(qRisk===0){
+      if(p.qd===0)N.push(`Même ${type==='futures'?'1 contrat':'1 action'} risquerait ${money(costU+feeF)}, plus que votre budget de ${money(budget)}.`);
+      else N.push(`Votre budget de risque (${money(budget)}) est trop petit pour ce trade.`);
+      if(p.micro)N.push(`Essayez le contrat micro ${p.micro.c} : ${fmt(pv/p.micro.pv)} fois plus petit.`);
+      else if(type==='actions'&&p.qd===0)N.push("Rapprochez le stop, augmentez le risque, ou cochez « Fractions d'action » dans les réglages avancés si votre courtier le permet.");
+      else N.push('Rapprochez le stop ou augmentez le risque.');
+    }else N.push(why==='marge'?`La marge de ${money(p.margin)} par contrat dépasse votre capital.`:"Votre pouvoir d'achat ne permet pas d'acheter une seule unité.");
+    return o;
+  }
+  if(qCap<qRisk)N.push(why==='marge'?`Quantité limitée par la marge de ${money(p.margin)} par contrat. Votre stop en permettrait ${nf(p.qd,0).format(qRisk)}.`:`Quantité limitée par votre pouvoir d'achat de ${money(cap*(p.lev>0?p.lev:1),0)}. Votre stop en permettrait ${nf(p.qd,0).format(qRisk)}.`);
+  if(o.riskPct>2.005)N.push(`Vous risquez ${pct(o.riskPct)} du compte. Cinq pertes de suite coûteraient environ ${pct((1-(1-o.riskPct/100)**5)*100,0)} : beaucoup de traders s'en tiennent à 1 ou 2 % par trade.`);
+  if(tOk&&reward>0&&rr<1)N.push("Le gain visé est plus petit que le risque : il faut gagner plus d'un trade sur deux pour être rentable.");
+  if(tOk&&!(reward>0))N.push('Les frais mangent tout le gain visé.');
+  if(type==='futures')N.push(`Stop à ${fmt(o.ticks)} ticks de ${money(o.tickVal)} par contrat${slip>0?', plus le glissement prévu':''}.`);
+  if(o.expo>1)N.push(`Position de ${money(notional,0)}, soit ${fmt(o.expo,1)} fois votre capital : l'effet de levier grossit les gains comme les pertes.`);
+  return o;
+}
+
+function calcPos(){
+  const T=st.t[st.type],sp=specs();
+  return position({type:st.type,cap:num(st.cap),risk:num(st.risk),rmode:st.rmode,entry:num(T.entry),stop:num(T.stop),target:num(T.target),fee:num(T.fee),slip:num(T.slip),lev:num(T.lev),margin:num(T.margin),pv:sp.pv,tick:sp.tick,dec:sp.dec,qd:qdec(),micro:sp.micro});
+}
+
+function chips(){
+  const T=st.t[st.type],e=num(T.entry),s=num(T.stop),short=e>0&&s>e;
+  const P=st.type==='futures'?['0,25','0,5','1']:['2','5','8'];
+  $('c-stop').innerHTML=P.map(v=>`<button type="button" data-v="${v}" aria-label="Stop à ${v} % de l'entrée">${short?'+':'−'}${v}\u00a0%</button>`).join('');
+  $('c-target').innerHTML=['1,5','2','3'].map(v=>`<button type="button" data-k="${v}" aria-label="Objectif à ${v} R">${v}\u00a0R</button>`).join('');
+}
+
+function fillPos(){
+  const T=st.t[st.type],fut=st.type==='futures',cry=st.type==='crypto';
+  for(const k of['actions','futures','crypto'])$('p-type-'+k).checked=st.type===k;
+  $('p-rmode-pct').checked=st.rmode!=='usd';$('p-rmode-usd').checked=st.rmode==='usd';
+  $('p-cap').value=st.cap;$('p-risk').value=st.risk;
+  $('p-entry').value=T.entry;$('p-stop').value=T.stop;$('p-target').value=T.target;$('p-fee').value=T.fee;$('p-slip').value=T.slip;
+  $('w-contract').hidden=!fut;$('w-margin').hidden=!fut;$('w-sym').hidden=fut;$('w-lev').hidden=fut;$('w-frac').hidden=st.type!=='actions';
+  if(fut){const p=preset();$('p-contract').value=p.c;$('p-margin').value=T.margin;$('w-pv').hidden=$('w-tick').hidden=!p.custom;$('p-pv').value=T.pv;$('p-tick').value=T.tick;}
+  else{$('w-pv').hidden=$('w-tick').hidden=true;$('p-sym').value=T.sym;$('p-lev').value=T.lev;$('p-frac').checked=!!T.frac;}
+  $('p-sym').placeholder=cry?'ex. BTC':'ex. NVDA';
+  $('l-fee').textContent=fut?'Frais aller-retour ($ par contrat)':cry?'Frais aller-retour (% de la position)':'Frais aller-retour ($ par trade)';
+  $('l-lev').textContent=cry?'Levier maximum (×)':"Pouvoir d'achat (× capital)";
+}
+
+function readPos(){
+  const T=st.t[st.type];
+  st.cap=$('p-cap').value;st.risk=$('p-risk').value;st.rmode=$('p-rmode-usd').checked?'usd':'pct';
+  T.entry=$('p-entry').value;T.stop=$('p-stop').value;T.target=$('p-target').value;T.fee=$('p-fee').value;T.slip=$('p-slip').value;
+  if(st.type==='futures'){T.c=$('p-contract').value;T.margin=$('p-margin').value;T.pv=$('p-pv').value;T.tick=$('p-tick').value;}
+  else{T.sym=$('p-sym').value;T.lev=$('p-lev').value;if(st.type==='actions')T.frac=$('p-frac').checked;}
+}
+
+// Sur téléphone : bandeau du résultat en bas tant que le bloc résultat n'est pas à l'écran.
+let outVis=true;
+function peekUpd(){
+  const r=posRes,pk=$('peek'),on=!!(st.tab==='position'&&!outVis&&innerWidth<=860&&r&&r.ok);
+  pk.hidden=!on;
+  if(on){$('pk-q').textContent=`${qfmt(r.qty)} ${unit(r.qty)}`;$('pk-s').textContent=r.qty>0?`risque ${money(r.risk,0)}${r.rr>0?' · ratio '+fmt(r.rr,2)+' R':''}`:'voir pourquoi';}
+  document.body.style.paddingBottom=on?pk.offsetHeight+'px':'';
+}
+
+function renderPos(){
+  const r=calcPos();posRes=r;chips();peekUpd();
+  const sym=symbol();
+  $('b-copy').disabled=!(r.ok&&r.qty>0);
+  if(!r.ok){$('o-dir').textContent='Résultat';$('o-qty').textContent='—';$('o-unit').textContent='';$('o-sub').textContent=r.err;$('o-kpis').innerHTML='';$('o-lad').innerHTML='';$('o-notes').innerHTML='';return;}
+  $('o-dir').textContent=(r.long?'Achat (long)':'Vente (short)')+(sym?' · '+sym:'');
+  $('o-qty').textContent=qfmt(r.qty);$('o-unit').textContent=unit(r.qty);
+  $('o-sub').textContent=r.qty>0?`Risque ${money(r.risk)}, soit ${pct(r.riskPct,2)} du compte`:`Budget de risque : ${money(r.budget)}`;
+  $('o-notes').innerHTML=r.notes.map(n=>`<li>${esc(n)}</li>`).join('');
+  if(!(r.qty>0)){$('o-kpis').innerHTML='';$('o-lad').innerHTML='';return;}
+  const fut=st.type==='futures';
+  const K=[
+    ['Risque réel',money(r.risk),pct(r.riskPct,2)+' du compte'],
+    ['Gain visé',r.tOk&&r.reward>0?signed(r.reward):'—',r.tOk?"si l'objectif est atteint":'ajoutez un objectif'],
+    ['Ratio gain/risque',r.rr>0?fmt(r.rr,2)+'\u00a0R':'—',r.rr>0?'gain visé divisé par le risque':''],
+    ['Réussite minimum',r.be>0?pct(r.be*100,0):'—',r.be>0?'des trades pour couvrir les pertes':''],
+    ['Valeur de la position',money(r.notional,0),r.expo>1?fmt(r.expo,1)+' fois le capital':pct(r.expo*100,0)+' du capital'],
+    ['Distance au stop',pct(r.distPct,2),fut?fmt(r.ticks)+' ticks':money(r.dist,r.dec)+' par '+(st.type==='crypto'?unit(1):'action')]
+  ];
+  $('o-kpis').innerHTML=K.map(([a,b,c])=>`<div><dt>${a}</dt><dd>${esc(b)}${c?`<small>${esc(c)}</small>`:''}</dd></div>`).join('');
+  const mx=Math.max(...r.levels.map(l=>Math.abs(l.pnl)))||1;
+  $('o-lad').innerHTML='<div class="h">Niveau</div><div class="h">Prix</div><div class="h"></div><div class="h r">Résultat</div>'+r.levels.map(l=>{
+    const w=(Math.abs(l.pnl)/mx*50).toFixed(2);
+    return `<div class="n${l.k===0?' e':''}">${esc(l.n)}</div><div>${fmt(l.price,r.dec)}</div><div class="bar">${l.pnl?`<i class="${l.pnl<0?'l':'g'}" style="width:${w}%"></i>`:''}</div><div class="r">${l.k===0?'—':signed(l.pnl)}</div>`;
+  }).join('');
+}
+
+function planText(){
+  const r=posRes;if(!r||!r.ok||!(r.qty>0))return'';
+  const sym=symbol();
+  return[
+    `${r.long?'ACHAT':'VENTE'}${sym?' '+sym:''} : ${qfmt(r.qty)} ${unit(r.qty)}`,
+    `Entrée ${fmt(r.entry,r.dec)} · Stop ${fmt(r.stop,r.dec)}${r.tOk?' · Objectif '+fmt(r.target,r.dec):''}`,
+    `Risque ${money(r.risk)} (${pct(r.riskPct,2)} du compte)${r.reward>0?` · Gain visé ${money(r.reward)} · Ratio ${fmt(r.rr,2)} R`:''}`
+  ].join('\n');
+}
+
+// ---------- Simulateur de risque ----------
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function simulate(o){
+  const{cap,p,rr,f,n,dd}=o,S=2000,rand=rng(o.seed*7919+13);
+  const K=Math.min(n,120),idx=[];for(let k=0;k<=K;k++)idx.push(Math.round(k*n/K));
+  const cols=idx.map(()=>new Float64Array(S)),fin=new Float64Array(S),mdd=new Float64Array(S),stk=new Float64Array(S);
+  let hit=0,loss=0;
+  for(let s=0;s<S;s++){
+    let e=cap,pk=cap,w=0,run=0,best=0,j=1;cols[0][s]=cap;
+    for(let t=1;t<=n;t++){
+      if(rand()<p){e+=e*f*rr;run=0;if(e>pk)pk=e;}
+      else{e-=e*f;if(++run>best)best=run;const d=(pk-e)/pk;if(d>w)w=d;}
+      if(idx[j]===t){cols[j][s]=e;j++;}
+    }
+    fin[s]=e;mdd[s]=w;stk[s]=best;if(w>=dd)hit++;if(e<cap)loss++;
+  }
+  const qs=a=>{a.sort();return pp=>a[Math.min(a.length-1,Math.round(pp*(a.length-1)))];};
+  const b={q10:[],q25:[],q50:[],q75:[],q90:[]};
+  for(const c of cols){const q=qs(c);b.q10.push(q(.1));b.q25.push(q(.25));b.q50.push(q(.5));b.q75.push(q(.75));b.q90.push(q(.9));}
+  const F=qs(fin),M=qs(mdd),L=qs(stk);
+  return Object.assign({},o,b,{S,idx,med:F(.5),p10:F(.1),p90:F(.9),pLoss:loss/S,pHit:hit/S,mddMed:M(.5),mddP90:M(.9),stMed:L(.5),stP90:L(.9)});
+}
+const SIM=['cap','win','rr','risk','n','dd'];
+function fillSim(){for(const k of SIM)$('s-'+k).value=st.s[k];}
+function readSim(){for(const k of SIM)st.s[k]=$('s-'+k).value;}
+function runSim(){
+  const cap=num(st.s.cap),p=num(st.s.win)/100,rr=num(st.s.rr),f=num(st.s.risk)/100,n=Math.round(num(st.s.n)),dd=num(st.s.dd)/100;
+  if(!(cap>0&&p>=0&&p<=1&&rr>0&&f>0&&f<1&&n>=1&&n<=2000&&dd>0&&dd<1)){simRes=null;renderSim('Complétez les champs : réussite de 0 à 100 %, risque de plus de 0 à moins de 100 %, de 1 à 2 000 trades.');return;}
+  simRes=simulate({cap,p,rr,f,n,dd,seed:st.s.seed});
+  renderSim();
+}
+function renderSim(msg){
+  const R=simRes;
+  if(!R){$('s-head').textContent='—';$('s-sub').textContent=msg||'';$('s-figs').innerHTML='';$('s-chart').innerHTML='';return;}
+  const ev=R.p*R.rr-(1-R.p),kelly=R.p-(1-R.p)/R.rr;
+  if(ev<=0){$('s-head').textContent='Avec ces chiffres, le compte fond à long terme';$('s-sub').textContent=`Chaque trade perd en moyenne ${fmt(-ev,2)} R. Il faut gagner plus souvent, ou gagner plus que ce que l'on perd.`;}
+  else{$('s-head').textContent=`Après ${fmt(R.n)} trades, la moitié des simulations dépasse ${money(R.med,0)}`;$('s-sub').textContent=`Huit sur dix finissent entre ${money(R.p10,0)} et ${money(R.p90,0)}, pour un départ à ${money(R.cap,0)}.`;}
+  const figs=[
+    ['Probabilité de finir en perte',pct(R.pLoss*100,0),`${fmt(Math.round(R.pLoss*R.S))} simulations sur ${fmt(R.S)}`],
+    [`Probabilité d'une baisse de ${pct(R.dd*100,0)}`,pct(R.pHit*100,0),'depuis un sommet, au moins une fois',1],
+    ['Pire baisse, cas typique',pct(R.mddMed*100,0),`1 fois sur 10 : ${pct(R.mddP90*100,0)} ou plus`],
+    ['Pertes de suite',fmt(R.stMed),`au pire du parcours, cas typique ; 1 fois sur 10 : ${fmt(R.stP90)} ou plus`],
+    ['Espérance par trade',(ev>=0?'+':'−')+fmt(Math.abs(ev),2)+'\u00a0R',`soit ${signed(ev*R.f*R.cap)} au premier trade`],
+    ['Risque optimal théorique',kelly>0?pct(kelly*100,1):'aucun',kelly>0?'critère de Kelly ; beaucoup de pros en prennent le quart ou moins':'aucune mise n’est rentable']
+  ];
+  $('s-figs').innerHTML=figs.map(([a,b,c,k])=>`<div${k?' class="key"':''}><dt>${esc(a)}</dt><dd>${esc(b)}<small>${esc(c)}</small></dd></div>`).join('');
+  drawSim();
+}
+
+// ---------- Croissance ----------
+const GRO=['start','month','rate','years','fee','infl'];
+function fillGro(){for(const k of GRO)$('g-'+k).value=st.g[k];}
+function readGro(){for(const k of GRO)st.g[k]=$('g-'+k).value;}
+function growth(o){
+  const{a,m,r,y,fe,inf}=o,net=(1+r/100)*(1-fe/100)-1,mn=Math.pow(1+net,1/12)-1,mg=Math.pow(1+r/100,1/12)-1;
+  let v=a,w=a,c=a;const pts=[{v,w,c}];
+  for(let k=1;k<=y*12;k++){v=v*(1+mn)+m;w=w*(1+mg)+m;c+=m;if(k%12===0)pts.push({v,w,c});}
+  return Object.assign({},o,{pts,v,w,c,gains:v-c,real:v/Math.pow(1+inf/100,y),fcost:w-v,net,dbl:net>0?Math.log(2)/Math.log(1+net):Infinity});
+}
+function runGro(){
+  const a0=num(st.g.start),m0=num(st.g.month),a=isNaN(a0)?0:a0,m=isNaN(m0)?0:m0,r=num(st.g.rate),y=Math.floor(num(st.g.years)),fe=num(st.g.fee)||0,inf=num(st.g.infl)||0;
+  if(!(a>=0&&m>=0&&a+m>0&&r>-50&&r<50&&y>=1&&y<=70&&fe>=0&&fe<20&&inf>-10&&inf<30)){groRes=null;$('g-head').textContent='—';$('g-sub').textContent='Complétez les champs : un montant ou un versement, un rendement entre −50 et 50 %, une durée de 1 à 70 ans.';$('g-figs').innerHTML='';$('g-chart').innerHTML='';return;}
+  const R=groRes=growth({a,m,r,y,fe,inf});
+  $('g-head').textContent=`Dans ${fmt(y)} ans : ${money(R.v,0)}`;
+  $('g-sub').textContent=R.gains>=0?`Vous aurez versé ${money(R.c,0)}. Les ${money(R.gains,0)} de plus viennent des intérêts composés.`:`Vous aurez versé ${money(R.c,0)} : le placement aura perdu ${money(-R.gains,0)}.`;
+  const figs=[
+    ['Total versé',money(R.c,0),`${money(a,0)} au départ et ${money(m,0)} par mois`],
+    ['Gains composés',money(R.gains,0),R.v>0&&R.gains>0?pct(R.gains/R.v*100,0)+' de la valeur finale':'',1],
+    ["En dollars d'aujourd'hui",money(R.real,0),`avec ${pct(inf)} d'inflation par an`],
+    ['Coût des frais',money(R.fcost,0),`${pct(fe,2)} par an pendant ${fmt(y)} ans`,R.fcost>0],
+    ['Temps pour doubler',isFinite(R.dbl)?fmt(R.dbl,1)+' ans':'—',`à ${pct(R.net*100)} net par an`]
+  ];
+  $('g-figs').innerHTML=figs.map(([a1,b,c,k])=>`<div${k?' class="key"':''}><dt>${esc(a1)}</dt><dd>${esc(b)}${c?`<small>${esc(c)}</small>`:''}</dd></div>`).join('');
+  drawGro();
+}
+
+// ---------- Graphiques ----------
+function nice(lo,hi,n){const sp=hi-lo;if(!(sp>0))return[lo];const raw=sp/n,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p,stp=(m<1.5?1:m<3?2:m<7?5:10)*p,out=[];for(let v=Math.ceil(lo/stp)*stp;v<=hi+1e-9;v+=stp)out.push(+v.toFixed(8));return out;}
+const gut=()=>{const v=document.querySelector('.view.on');return v?parseFloat(getComputedStyle(v).paddingLeft)||16:16;};
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+
+function drawSim(){
+  const svg=$('s-chart'),R=simRes;
+  if(!R){svg.innerHTML='';return;}
+  const W=svg.clientWidth,Ht=svg.clientHeight;if(!W||!Ht)return;
+  svg.setAttribute('viewBox',`0 0 ${W} ${Ht}`);
+  const g=gut(),T=18,B=34,L=R.idx.length-1;
+  let lo=Math.min(R.cap,...R.q10),hi=Math.max(R.cap,...R.q90);const pd=(hi-lo)*.07||R.cap*.05;lo=Math.max(0,lo-pd);hi+=pd;
+  const X=t=>t/R.n*W,Y=v=>T+(hi-v)/(hi-lo)*(Ht-T-B),f1=v=>v.toFixed(1);
+  // Les résultats sont discrets (nombre de gains) : on lisse les courbes pour la lecture, bouts exacts.
+  const r=Math.max(1,Math.round(L/40)),sm=a=>a.map((_,i)=>{const k=Math.min(r,i,a.length-1-i);let t=0;for(let j=i-k;j<=i+k;j++)t+=a[j];return t/(2*k+1);});
+  const q10=sm(R.q10),q25=sm(R.q25),q50=sm(R.q50),q75=sm(R.q75),q90=sm(R.q90);
+  const pts=a=>R.idx.map((t,i)=>f1(X(t))+' '+f1(Y(a[i])));
+  const band=(a,b)=>'M'+pts(a).join('L')+'L'+pts(b).reverse().join('L')+'Z';
+  const tk=nice(lo,hi,4),yc=Y(R.cap),up=R.q50[L]>=R.cap;
+  let s=tk.map(v=>`<line x1="0" x2="${W}" y1="${f1(Y(v))}" y2="${f1(Y(v))}" stroke="var(--line)"/>`).join('');
+  s+=`<path d="${band(q90,q10)}" fill="var(--acc)" fill-opacity=".3"/><path d="${band(q75,q25)}" fill="var(--acc)"/>`;
+  s+=`<line x1="0" x2="${W}" y1="${f1(yc)}" y2="${f1(yc)}" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="5 5"/>`;
+  s+=`<path d="M${pts(q50).join('L')}" fill="none" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/>`;
+  s+=tk.filter(v=>Math.abs(Y(v)-yc)>28&&Y(v)>T+14).map(v=>`<text class="halo" x="${g}" y="${f1(Y(v)-6)}">${cm(v)}</text>`).join('');
+  s+=`<text class="halo ink" x="${g}" y="${f1(yc+(up?20:-10))}" font-weight="600">Départ ${cm(R.cap)}</text>`;
+  const i1=Math.round(L*.55);
+  s+=`<text class="halo ink" x="${f1(X(R.idx[i1]))}" y="${f1(clamp(Y(q90[i1])-9,T+12,Ht-B))}" text-anchor="middle">8 simulations sur 10</text>`;
+  const med=`Médiane ${cm(R.q50[L])}`,xMax=W-g-med.length*7.6-40;
+  const i2=Math.max(1,Math.min(Math.round(L*.8),Math.floor(xMax/W*L))),top2=Y(q75[i2]),mid2=Y(q50[i2]);
+  if(mid2-top2>20&&X(R.idx[i2])>W*.35)s+=`<text class="oa" x="${f1(X(R.idx[i2]))}" y="${f1((top2+mid2)/2+5)}" text-anchor="middle" font-weight="600">5 sur 10</text>`;
+  s+=`<text class="halo ink" x="${W-g}" y="${f1(clamp(Y(R.q50[L])+(up?20:-10),T+12,Ht-B-6))}" text-anchor="end" font-weight="700">${med}</text>`;
+  s+=`<text x="${g}" y="${Ht-10}">Début</text><text x="${W-g}" y="${Ht-10}" text-anchor="end">${fmt(R.n)} trades</text>`;
+  svg.innerHTML=s;
+}
+
+function drawGro(){
+  const svg=$('g-chart'),R=groRes;
+  if(!R){svg.innerHTML='';return;}
+  const W=svg.clientWidth,Ht=svg.clientHeight;if(!W||!Ht)return;
+  svg.setAttribute('viewBox',`0 0 ${W} ${Ht}`);
+  const g=gut(),T=18,B=34,N=R.pts.length-1;
+  const hi=Math.max(...R.pts.map(p=>Math.max(p.v,p.w,p.c)))*1.08;
+  const X=i=>i/N*W,Y=v=>T+(hi-Math.max(0,v))/hi*(Ht-T-B),bs=Y(0),f1=v=>v.toFixed(1);
+  const P=fn=>R.pts.map((p,i)=>f1(X(i))+' '+f1(Y(fn(p))));
+  const tk=nice(0,hi,4).filter(v=>v>0);
+  let s=tk.map(v=>`<line x1="0" x2="${W}" y1="${f1(Y(v))}" y2="${f1(Y(v))}" stroke="var(--line)"/>`).join('');
+  s+=`<path d="M${P(p=>p.v).join('L')}L${P(p=>p.c).reverse().join('L')}Z" fill="var(--acc)"/>`;
+  s+=`<path d="M0 ${f1(bs)}L${P(p=>p.c).join('L')}L${W} ${f1(bs)}Z" fill="var(--ink)"/>`;
+  if(R.fe>0)s+=`<path d="M${P(p=>p.w).join('L')}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="5 5"/>`;
+  s+=tk.map(v=>`<text class="halo" x="${g}" y="${f1(Y(v)-6)}">${cm(v)}</text>`).join('');
+  const i=Math.round(N*.78),x=f1(X(i)),p=R.pts[i];
+  if(bs-Y(p.c)>26)s+=`<text class="inv" x="${x}" y="${f1((bs+Y(p.c))/2+5)}" text-anchor="middle" font-weight="600">Vos versements</text>`;
+  if(Y(p.c)-Y(p.v)>26)s+=`<text class="oa" x="${x}" y="${f1((Y(p.c)+Y(p.v))/2+5)}" text-anchor="middle" font-weight="600">Gains composés</text>`;
+  const e=R.pts[N];
+  if(R.fe>0)s+=`<text class="halo ink" x="${W-g}" y="${f1(clamp(Y(e.w)-10,T+12,Ht-B))}" text-anchor="end">Sans frais ${cm(e.w)}</text>`;
+  s+=`<text x="${g}" y="${Ht-10}">Aujourd'hui</text><text x="${W-g}" y="${Ht-10}" text-anchor="end">${fmt(N)} ans</text>`;
+  svg.innerHTML=s;
+}
+
+// ---------- Navigation ----------
+function show(v){
+  for(const k of VIEWS){$('v-'+k).classList.toggle('on',k===v);const a=$('n-'+k);if(k===v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
+  if(st.tab!==v){st.tab=v;save();}
+  drawSim();drawGro();peekUpd();
+}
+function route(){const h=location.hash.slice(1);show(VIEWS.includes(h)?h:st.tab);}
+
+function bind(){
+  for(const f of document.forms)f.addEventListener('submit',e=>e.preventDefault());
+  const onPos=e=>{
+    const t=e.target;
+    if(t.name==='p-type'){if(e.type!=='change')return;readPos();st.type=t.value;fillPos();}
+    else if(t.name==='p-rmode'){
+      if(e.type!=='change')return;
+      const c=num(st.cap),v=num($('p-risk').value);
+      if(t.value!==st.rmode&&c>0&&v>0)$('p-risk').value=t.value==='usd'?field(c*v/100,2).replace(/,00$/,''):field(v/c*100,2).replace(/,?0+$/,'');
+      readPos();
+    }
+    else{readPos();if(t.id==='p-contract'||t.id==='p-frac')fillPos();}
+    $('p-sample').hidden=true;save();renderPos();
+  };
+  $('f-pos').addEventListener('input',onPos);
+  $('f-pos').addEventListener('change',onPos);
+  $('c-stop').addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    const T=st.t[st.type],en=num(T.entry);if(!(en>0))return;
+    const v=num(b.dataset.v),sp=specs(),short=num(T.stop)>en;
+    T.stop=field(rnd(en*(1+(short?v:-v)/100),sp.tick),sp.dec);$('p-stop').value=T.stop;$('p-sample').hidden=true;save();renderPos();
+  });
+  $('c-target').addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    const T=st.t[st.type],en=num(T.entry),s=num(T.stop);if(!(en>0&&s>0&&s!==en))return;
+    const k=num(b.dataset.k),sp=specs();
+    T.target=field(rnd(en+(s<en?1:-1)*k*Math.abs(en-s),sp.tick),sp.dec);$('p-target').value=T.target;$('p-sample').hidden=true;save();renderPos();
+  });
+  $('b-copy').addEventListener('click',async()=>{
+    const txt=planText(),pre=$('o-plan');if(!txt)return;pre.textContent=txt;
+    try{await navigator.clipboard.writeText(txt);pre.hidden=true;$('o-copied').textContent='Plan copié.';}
+    catch(e){pre.hidden=false;$('o-copied').textContent='Copie bloquée : sélectionnez le texte ci-dessous.';}
+  });
+  $('b-rpos').addEventListener('click',()=>{st.cap=DEF.cap;st.risk=DEF.risk;st.rmode=DEF.rmode;st.t[st.type]=clone(DEF.t[st.type]);fillPos();save();renderPos();$('o-copied').textContent='';$('o-plan').hidden=true;});
+  $('f-sim').addEventListener('input',()=>{readSim();save();clearTimeout(simTimer);simTimer=setTimeout(runSim,150);});
+  $('b-rerun').addEventListener('click',()=>{st.s.seed=(st.s.seed|0)+1;save();runSim();});
+  $('b-rsim').addEventListener('click',()=>{st.s=clone(DEF.s);fillSim();save();runSim();$('s-note').textContent='';});
+  $('b-from').addEventListener('click',()=>{
+    const r=posRes;
+    if(!r||!r.ok||!(r.qty>0)){$('s-note').textContent="Remplissez d'abord l'onglet Position.";return;}
+    st.s.cap=st.cap;st.s.risk=field(r.riskPct,2);if(r.rr>0)st.s.rr=field(r.rr,2);
+    fillSim();save();runSim();
+    $('s-note').textContent=`Repris de l'onglet Position : capital ${money(num(st.cap),0)}, risque ${pct(r.riskPct,2)}${r.rr>0?', gain moyen '+fmt(r.rr,2)+' R':''}.`;
+  });
+  $('f-gro').addEventListener('input',()=>{readGro();save();runGro();});
+  $('c-rate').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;st.g.rate=b.dataset.v;$('g-rate').value=st.g.rate;save();runGro();});
+  $('b-rgro').addEventListener('click',()=>{st.g=clone(DEF.g);fillGro();save();runGro();});
+  addEventListener('hashchange',route);
+  const ro=new ResizeObserver(()=>{drawSim();drawGro();});
+  ro.observe($('s-chart'));ro.observe($('g-chart'));
+  const io=new IntersectionObserver(es=>{outVis=es[es.length-1].isIntersecting;peekUpd();});
+  io.observe(document.querySelector('.out'));
+  addEventListener('resize',peekUpd);
+  $('peek').addEventListener('click',()=>document.querySelector('.out').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'}));
+}
+
+function init(){
+  const groups=[...new Set(FUT.map(f=>f.g))];
+  $('p-contract').innerHTML=groups.map(g=>`<optgroup label="${esc(g)}">${FUT.filter(f=>f.g===g).map(f=>`<option value="${f.c}">${esc(f.custom?f.n:f.c+' · '+f.n)}</option>`).join('')}</optgroup>`).join('');
+  $('c-rate').innerHTML='<span class="hint">Rendement type :</span>'+['4','6','8','10'].map(v=>`<button type="button" data-v="${v}" aria-label="Rendement de ${v} % par an">${v}\u00a0%</button>`).join('');
+  fillPos();fillSim();fillGro();
+  $('p-sample').hidden=!sample;
+  bind();
+  renderPos();runSim();runGro();
+  route();
+}
+
+function start(data){
+  if(booted)return;booted=true;
+  let saved=null;
+  if(data&&typeof data==='object'&&data.t)saved=data;
+  else{try{saved=JSON.parse(localStorage.getItem(KEY)||'null');}catch(e){}}
+  sample=!saved;st=merge(DEF,saved);
+  try{HOT&&HOT.snapshot&&HOT.snapshot(()=>st);}catch(e){}
+  init();
+}
+if(HOT&&HOT.ready){HOT.ready(start);setTimeout(()=>start({}),2500);}
+else start(HOT&&HOT.data||{});
+}
+</script>
+</body>
+</html>

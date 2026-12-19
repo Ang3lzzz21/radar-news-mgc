@@ -46,3 +46,13 @@ Ensuite, le bot tourne tout seul. Au premier passage, il envoie « Radar news MG
 - Le fichier `etat/notifiees.json` garde la liste des news déjà envoyées, pour ne jamais les envoyer deux fois. Le bot le met à jour lui-même.
 
 Ce bot ne donne aucun conseil d'investissement : vérifiez toujours la source avant de trader.
+
+## Atelier d'investissement
+
+`outils/atelier-investissement.html` est une page à part, sans lien avec le bot : elle s'ouvre dans n'importe quel navigateur, sans rien installer. Elle contient trois outils :
+
+- **Position** : combien d'actions ou de contrats prendre selon votre capital, votre risque, votre entrée et votre stop, avec le ratio gain/risque et les niveaux à 1, 2 et 3 R. Pour toutes les actions, les ETF, la crypto et les futures (MES, MNQ, MGC, GC, CL…).
+- **Risque** : 2 000 séries de trades simulées pour voir ce que votre taux de réussite et votre risque par trade peuvent faire au compte.
+- **Croissance** : ce que devient un placement avec des versements mensuels, des frais de gestion et l'inflation.
+
+Vos valeurs restent enregistrées dans votre navigateur. Ce sont des calculs indicatifs, pas un conseil en placement.
