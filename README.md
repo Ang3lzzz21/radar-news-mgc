@@ -6,8 +6,10 @@ Un petit bot qui surveille les news qui font bouger l'or (contrat Micro Gold Fut
 
 - **Google News** : prix de l'or et futures, Fed et Powell, CPI, PCE, emploi. Seulement les médias reconnus (Reuters, Bloomberg, CNBC, Kitco, WSJ, MarketWatch…).
 - **Google News en français** : cours de l'or.
-- **Kitco**, **FinancialJuice**, **FXStreet**, **investingLive** (fils de news de marché).
-- **Reddit** : r/FuturesTrading et r/Gold (il faut une news plus forte pour être alerté).
+- **FinancialJuice** et **investingLive** : fils de news de marché en direct.
+- **Kitco** et **FXStreet**, par Google News.
+
+Reddit n'est pas inclus : il bloque les serveurs de GitHub.
 
 ## Mise en route (environ 10 minutes)
 
@@ -30,6 +32,8 @@ Ensuite, le bot tourne tout seul. Au premier passage, il envoie « Radar news MG
 | ⚪ Info | Le reste. Pas envoyé par défaut. |
 
 **Recevoir seulement les news majeures :** Settings, puis Secrets and variables, puis Actions, onglet **Variables**, puis **New repository variable** : nom `NIVEAU_MIN`, valeur `3`. Pour revenir au réglage par défaut, mettez `2` ou supprimez la variable.
+
+**Voir ce que le bot lit :** onglet Actions, puis Radar news MGC1, puis Run workflow, et choisissez `diagnostic`. Le détail des titres de chaque source s'affiche dans le journal du passage.
 
 **Mettre en pause :** onglet Actions, puis Radar news MGC1, puis le menu `···`, puis **Disable workflow**.
 

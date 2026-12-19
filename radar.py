@@ -40,16 +40,15 @@ def google_news(requete, langue="en"):
 
 # "medias_fiables": ne garder que les articles des médias de la liste plus bas.
 # "bonus": ajouté à l'importance (-1 = il faut une news plus forte pour être alerté).
+# Reddit et le fil direct de FXStreet bloquent les serveurs de GitHub : ils n'y sont pas.
 SOURCES = [
     {"nom": "Google News", "url": google_news('"gold price" OR "gold prices" OR "gold futures" OR bullion OR XAUUSD when:2h'), "medias_fiables": True},
-    {"nom": "Google News", "url": google_news('FOMC OR Powell OR "rate decision" OR CPI OR PCE OR "nonfarm payrolls" OR "jobs report" when:2h'), "medias_fiables": True},
+    {"nom": "Google News", "url": google_news('FOMC OR "Federal Reserve" OR "Fed chair" OR "rate decision" OR CPI OR "PCE inflation" OR "nonfarm payrolls" OR "jobs report" when:2h'), "medias_fiables": True},
     {"nom": "Google News", "url": google_news('"cours de l\'or" OR "prix de l\'or" OR "once d\'or" when:2h', "fr"), "medias_fiables": True},
     {"nom": "Kitco", "url": google_news("site:kitco.com when:2h")},
     {"nom": "FinancialJuice", "url": "https://www.financialjuice.com/feed.ashx?xy=rss"},
     {"nom": "investingLive", "url": "https://investinglive.com/feed/"},
     {"nom": "FXStreet", "url": google_news("site:fxstreet.com gold when:2h")},
-    {"nom": "Reddit r/FuturesTrading", "url": "https://old.reddit.com/r/FuturesTrading/search.rss?q=gold+OR+MGC+OR+GC&restrict_sr=on&sort=new", "bonus": -1},
-    {"nom": "Reddit r/Gold", "url": "https://old.reddit.com/r/Gold/new.rss", "bonus": -1},
 ]
 
 MEDIAS_FIABLES = [
@@ -60,7 +59,8 @@ MEDIAS_FIABLES = [
     "new york times", "washington post", "politico", "investinglive", "forexlive",
     "financialjuice", "les echos", "le monde", "le figaro", "boursorama", "zonebourse", "bfm",
     "investir", "la presse", "radio-canada", "le devoir", "les affaires", "tva nouvelles",
-    "agefi", "la tribune", "franceinfo", "capital.fr",
+    "agefi", "la tribune", "franceinfo", "capital.fr", "forex.com", "fxempire", "dailyfx",
+    "thestreet", "morningstar", "globe and mail", "financial post", "cbc", "business recorder",
 ]
 
 # Alerte à partir de ce niveau : 3 = majeur seulement, 2 = important et majeur.
@@ -90,9 +90,9 @@ FORT_RE = re.compile(
 
 # Un événement macro ou géopolitique qui fait bouger l'or.
 EVENT_RE = re.compile(
-    r"\b(fomc|powell|rate (?:decision|cut|hike)s?|(?:cuts?|hikes?|holds?|raises?|lowers?) (?:interest )?rates"
+    r"\b(fomc|fed chair\w*|federal reserve|fed (?:hikes?|cuts?|holds?|decision|minutes)|rate (?:decision|cut|hike)s?|(?:cuts?|hikes?|holds?|raises?|lowers?) (?:interest )?rates"
     r"|cpi|pce|ppi|nonfarm|payrolls|nfp|jobs report|unemployment rate|war|invasion|invades?"
-    r"|missiles?|airstrikes?|nuclear|ceasefire|tariffs?|sanctions?|shutdown)\b"
+    r"|missiles?|airstrikes?|strikes?|attack(?:s|ed)?|nuclear|ceasefire|tariffs?|sanctions?|shutdown)\b"
     r"|\b(taux directeurs?|baisse des taux|hausse des taux|guerre|frappes?|droits de douane)\b",
     re.I,
 )
@@ -100,7 +100,7 @@ EVENT_RE = re.compile(
 # Bruit à ignorer : prix de détail locaux, bijoux, sport…
 BRUIT_RE = re.compile(
     r"gold (?:rate|price)s? today|today['’]?s gold|\b(?:14|18|22|24) ?(?:k|kt|carat)\b|jewel"
-    r"|hallmark|gold loan|akshaya|dhanteras|gold (?:medal|cup|card)|olympi"
+    r"|hallmark|gold loan|akshaya|dhanteras|gold (?:medal|cup|card)|olympi|obituar|^buy\b|\boz\b.*\bcoins?\b"
     r"|\b(?:chennai|mumbai|delhi|kolkata|hyderabad|bangalore|bengaluru|kerala|lahore|karachi)\b",
     re.I,
 )
