@@ -47,9 +47,9 @@ SOURCES = [
     {"nom": "Kitco", "url": google_news("site:kitco.com when:2h")},
     {"nom": "FinancialJuice", "url": "https://www.financialjuice.com/feed.ashx?xy=rss"},
     {"nom": "investingLive", "url": "https://investinglive.com/feed/"},
-    {"nom": "FXStreet", "url": "https://www.fxstreet.com/rss/news"},
-    {"nom": "Reddit r/FuturesTrading", "url": "https://www.reddit.com/r/FuturesTrading/search.rss?q=gold+OR+MGC+OR+GC&restrict_sr=on&sort=new", "bonus": -1},
-    {"nom": "Reddit r/Gold", "url": "https://www.reddit.com/r/Gold/new/.rss", "bonus": -1},
+    {"nom": "FXStreet", "url": google_news("site:fxstreet.com gold when:2h")},
+    {"nom": "Reddit r/FuturesTrading", "url": "https://old.reddit.com/r/FuturesTrading/search.rss?q=gold+OR+MGC+OR+GC&restrict_sr=on&sort=new", "bonus": -1},
+    {"nom": "Reddit r/Gold", "url": "https://old.reddit.com/r/Gold/new.rss", "bonus": -1},
 ]
 
 MEDIAS_FIABLES = [
@@ -209,6 +209,9 @@ def media_fiable(media):
     return any(f in m for f in MEDIAS_FIABLES)
 
 
+BRUTES = {}
+
+
 def collecter():
     """Télécharge toutes les sources. Renvoie (news, état de chaque source)."""
     news, etats = [], []
@@ -235,6 +238,7 @@ def collecter():
                 news.append(n)
                 gardees += 1
             etats.append((source, len(items), gardees))
+            BRUTES[source["url"]] = items
 
     # Une même news vue dans plusieurs fils : on garde la première.
     uniques = {}
@@ -349,6 +353,15 @@ def main():
     print(f"\n{len(fraiches)} news de moins de {AGE_MAX_MIN} min : majeures {par_niveau[3]}, "
           f"importantes {par_niveau[2]}, infos {par_niveau[1]}, bruit {par_niveau[0]}.")
     print(f"Niveau d'alerte : {NIVEAU_MIN} et plus.\n")
+
+    if mode == "diagnostic":
+        for source, total, _ in etats:
+            print(f"\n--- {source['nom']} ---")
+            for n in BRUTES.get(source["url"], [])[:12]:
+                age = depuis(n["date"]) or "date ?"
+                fiable = "" if not source.get("medias_fiables") or media_fiable(n["media"]) else " [média écarté]"
+                print(f"  [{importance(n['titre'], source.get('bonus', 0))}] {age} | {n['media']}{fiable} | {n['titre'][:110]}")
+        return 0
 
     if not telegram_pret:
         print("Telegram n'est pas encore configuré : essai à blanc, rien n'est envoyé ni mémorisé.")

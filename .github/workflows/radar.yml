@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "normal, ou test pour recevoir un message d'essai sur Telegram"
+        description: "normal ; test = message d'essai sur Telegram ; diagnostic = détail des sources"
         type: choice
-        options: [normal, test]
+        options: [normal, test, diagnostic]
         default: normal
 
 permissions:
