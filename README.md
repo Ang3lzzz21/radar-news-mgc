@@ -59,7 +59,7 @@ Vos valeurs restent enregistrées dans votre navigateur. Ce sont des calculs ind
 
 ## Scanner des Tortues
 
-`tortues.py` applique la stratégie des **Tortues** (Richard Dennis, 1983) aux **503 actions du S&P 500** et à votre liste perso. Il vous écrit sur Telegram quand une action atteint son niveau d'entrée, puis quand elle touche sa sortie ou son stop. Il passe toutes les 30 minutes pendant la séance de New York, du lundi au vendredi, avec les mêmes secrets Telegram que le radar.
+`tortues.py` applique la stratégie des **Tortues** (Richard Dennis, 1983) aux **503 actions du S&P 500** et à votre liste perso. Il vous écrit sur Telegram quand une action atteint son niveau d'entrée, puis quand elle touche sa sortie ou son stop. Il vous prévient aussi quand une action touche le bas de son **canal de régression** de 10 ans (voir plus bas). Il passe toutes les 30 minutes pendant la séance de New York, du lundi au vendredi, avec les mêmes secrets Telegram que le radar.
 
 ### Les règles
 
@@ -91,10 +91,30 @@ Plus tard, si l'action touche sa sortie : `✅ ABC S1 · plus bas de 10 jours ca
 ### Mise en route
 
 1. Les secrets `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` du radar suffisent : rien à ajouter.
-2. **Testez** : onglet Actions, puis **Scanner Tortues**, puis **Run workflow**, et choisissez `test`. Vous recevez un message avec les signaux des deux dernières séances, et l'un d'eux en détail avec la façon de le lire.
+2. **Testez** : onglet Actions, puis **Scanner Tortues**, puis **Run workflow**, et choisissez `test`. Vous recevez les signaux des deux dernières séances, l'un d'eux en détail avec la façon de le lire, puis les actions dans le niveau du canal de régression, avec une alerte en exemple.
 3. Ensuite, il tourne tout seul. Au premier passage, il envoie « Scanner des Tortues en marche », puis seulement les nouveaux signaux.
 
-**Voir ce que le scanner trouve, sans rien envoyer :** Run workflow, puis `diagnostic`. Le journal du passage affiche les signaux et le bilan des trades fictifs sur un an pour chaque système : % de gagnants, gain et perte moyens, espérance par trade en R (R = le risque de 2 N), et les trades encore en cours.
+**Voir ce que le scanner trouve, sans rien envoyer :** Run workflow, puis `diagnostic`. Le journal du passage affiche les signaux et le bilan des trades fictifs sur un an pour chaque système : % de gagnants, gain et perte moyens, espérance par trade en R (R = le risque de 2 N), et les trades encore en cours. Il affiche aussi les actions les plus basses dans leur canal de régression.
+
+### Canal de régression
+
+Le scanner calcule aussi, pour chaque action, le **canal d'écart-type** de l'indicateur « Std Dev Channel » de leojez sur TradingView, avec vos réglages : longueur 2500, source clôture.
+
+- **La ligne du milieu** : la droite qui suit au mieux les 2500 dernières clôtures, soit environ 10 ans en graphique journalier. C'est la tendance de fond.
+- **Les lignes −3 et −4** : 3 et 4 écarts-types sous la droite. L'écart-type, c'est la distance habituelle entre le cours et la droite.
+
+Vous recevez une alerte quand le plus bas du jour d'une action touche sa ligne −3, puis une autre si elle touche sa ligne −4. Pour une même ligne, il n'y a pas de nouvelle alerte tant que l'action n'est pas remontée d'au moins un écart-type : vous n'êtes pas prévenu chaque jour pendant qu'elle reste dans le niveau.
+
+Exemple (chiffres fictifs) :
+
+```
+🎯 ABC · Exemple Corp · ligne −3 touchée
+Cours 186,40 $ · plus bas du jour 184,57 $
+Ligne −3 : 185,79 · ligne −4 : 179,66 · milieu : 204,17
+Pente de la droite : +7,0 % par an · position −2,90 écarts-types
+```
+
+Seules les actions qui ont au moins 2500 séances d'historique ont un canal : environ 470 sur 500 dans le S&P 500.
 
 ### Réglages
 
@@ -106,6 +126,8 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 | `TORTUES_SYSTEMES` | `2` | Seulement les cassures de 55 jours (moins de signaux, tendances plus longues). `1` pour les 20 jours seulement. Par défaut : les deux. |
 | `TORTUES_SENS` | `les deux` | Ajoute les ventes à découvert : cassure du plus bas de 20 ou 55 jours. Par défaut : achats seulement. |
 | `TORTUES_UNIVERS` | `perso` | Ne suit que votre liste perso, sans le S&P 500. |
+| `CANAL_ECARTS` | `2,3` | Les lignes du bas du canal qui déclenchent une alerte, en écarts-types. Par défaut : `3,4`. `non` arrête les alertes du canal. |
+| `CANAL_LONGUEUR` | `1250` | La longueur du canal en séances. Par défaut : `2500`, comme votre indicateur. |
 
 **Votre liste perso :** ajoutez vos symboles dans `listes/perso.txt`, un par ligne, au format Yahoo Finance : `SHOP.TO` pour la Bourse de Toronto, `QQQ` pour un ETF, `BTC-USD` pour une crypto.
 
@@ -116,4 +138,6 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 - La liste du S&P 500 date de décembre 2026. Pour la mettre à jour, remplacez `listes/sp500.csv`.
 - Actions canadiennes : prix et N en dollars canadiens. Crypto : vérifiée seulement pendant les heures du scanner, en semaine.
 - Le bilan sur un an est fictif : il ne compte ni frais ni glissement, et ne garantit rien pour la suite. Ce scanner ne donne aucun conseil d'investissement.
-- Le fichier `etat/tortues.json` garde la liste des signaux déjà envoyés. Le scanner le met à jour lui-même.
+- Canal de régression : le calcul suit la méthode standard du canal d'écart-type, la même que le canal de régression de TradingView. Il est refait à chaque passage avec la séance en cours, comme sur votre graphique. Selon les données, les valeurs peuvent différer un peu de celles que vous voyez.
+- Le scanner télécharge 10 ans de cours à chaque passage : comptez environ une minute par passage.
+- Le fichier `etat/tortues.json` garde la liste des signaux et des alertes déjà envoyés. Le scanner le met à jour lui-même.

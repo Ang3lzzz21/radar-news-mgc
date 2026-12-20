@@ -36,7 +36,7 @@ jobs:
       - name: Installer yfinance
         run: pip install -q -U -r requirements.txt
 
-      - name: Chercher les signaux des Tortues
+      - name: Chercher les signaux (Tortues et canal de régression)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -44,6 +44,8 @@ jobs:
           TORTUES_SYSTEMES: ${{ vars.TORTUES_SYSTEMES }}
           TORTUES_SENS: ${{ vars.TORTUES_SENS }}
           TORTUES_UNIVERS: ${{ vars.TORTUES_UNIVERS }}
+          CANAL_LONGUEUR: ${{ vars.CANAL_LONGUEUR }}
+          CANAL_ECARTS: ${{ vars.CANAL_ECARTS }}
           MODE: ${{ inputs.mode || 'normal' }}
         run: python3 tortues.py
 
