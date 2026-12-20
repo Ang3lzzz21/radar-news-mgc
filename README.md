@@ -28,10 +28,12 @@ Ensuite, le bot tourne tout seul. Au premier passage, il envoie « Radar news MG
 | Niveau | Quand |
 | --- | --- |
 | 🔴 Majeur | Une news sur l'or avec un mouvement fort : record, surges, plunges, crash… |
-| 🟠 Important | Une news sur l'or, ou un gros événement macro ou géopolitique : Fed, CPI, emploi, guerre, tarifs… |
-| ⚪ Info | Le reste. Pas envoyé par défaut. |
+| 🟠 Important | Une news sur l'or, ou un gros événement macro ou géopolitique : Fed, CPI, emploi, guerre, tarifs… Pas envoyé par défaut. |
+| ⚪ Info | Le reste. Jamais envoyé. |
 
-**Recevoir seulement les news majeures :** Settings, puis Secrets and variables, puis Actions, onglet **Variables**, puis **New repository variable** : nom `NIVEAU_MIN`, valeur `3`. Pour revenir au réglage par défaut, mettez `2` ou supprimez la variable.
+Par défaut, le bot n'envoie que les news **🔴 Majeur**.
+
+**Recevoir aussi les news importantes :** Settings, puis Secrets and variables, puis Actions, onglet **Variables**, puis **New repository variable** : nom `NIVEAU_MIN`, valeur `2`. Pour revenir aux news majeures seulement, mettez `3` ou supprimez la variable.
 
 **Voir ce que le bot lit :** onglet Actions, puis Radar news MGC1, puis Run workflow, et choisissez `diagnostic`. Le détail des titres de chaque source s'affiche dans le journal du passage.
 

@@ -63,9 +63,9 @@ MEDIAS_FIABLES = [
     "thestreet", "morningstar", "globe and mail", "financial post", "cbc", "business recorder",
 ]
 
-# Alerte à partir de ce niveau : 3 = majeur seulement, 2 = important et majeur.
+# Alerte à partir de ce niveau : 3 = majeur seulement (réglage choisi), 2 = important et majeur.
 # Se change sans toucher au code : variable NIVEAU_MIN dans GitHub (voir README).
-NIVEAU_MIN = int(os.environ.get("NIVEAU_MIN") or 2)
+NIVEAU_MIN = int(os.environ.get("NIVEAU_MIN") or 3)
 
 # Une news plus vieille que ça (en minutes) n'est pas envoyée.
 AGE_MAX_MIN = int(os.environ.get("AGE_MAX_MIN") or 120)
