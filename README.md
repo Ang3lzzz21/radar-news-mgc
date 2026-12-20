@@ -27,8 +27,8 @@ Ensuite, le bot tourne tout seul. Au premier passage, il envoie « Radar news MG
 
 | Niveau | Quand |
 | --- | --- |
-| 🔴 Majeur | Une news sur l'or avec un mouvement fort : record, surges, plunges, crash… |
-| 🟠 Important | Une news sur l'or, ou un gros événement macro ou géopolitique : Fed, CPI, emploi, guerre, tarifs… Pas envoyé par défaut. |
+| 🔴 Majeur | Une news sur l'or avec un mouvement fort (record, surges, plunges, crash…), ou un très gros événement : décision de la Fed, publication du CPI, du PCE ou de l'emploi américain, attaque ou guerre. |
+| 🟠 Important | Les autres news sur l'or, les discours de la Fed, les annonces de chiffres à venir, les tarifs et sanctions… Pas envoyé par défaut. |
 | ⚪ Info | Le reste. Jamais envoyé. |
 
 Par défaut, le bot n'envoie que les news **🔴 Majeur**.

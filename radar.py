@@ -97,6 +97,39 @@ EVENT_RE = re.compile(
     re.I,
 )
 
+# Très gros événements, classés Majeur même sans parler d'or.
+FED_DECISION_RE = re.compile(
+    r"\b(fed|fomc|federal reserve)\b[^.]{0,40}\b(cuts?|hikes?|raises?|lowers?|holds?|keeps?|leaves?"
+    r"|decides?|decision|statement)\b",
+    re.I,
+)
+CHIFFRES_RE = re.compile(r"\b(cpi|pce|nonfarm|non-farm|payrolls|nfp|jobs report|unemployment rate)\b", re.I)
+PUBLIE_RE = re.compile(r"\bactual\b|\d+(?:[.,]\d+)? ?%|\b\d+k\b", re.I)
+GUERRE_RE = re.compile(
+    r"\b(war|invasion|invades?|invaded|missiles?|airstrikes?|strikes?|attack(?:s|ed)?|nuclear|bomb\w*"
+    r"|explosions?|guerre|frappes?|attaque\w*)\b",
+    re.I,
+)
+PREVISION_RE = re.compile(
+    r"\b(await\w*|ahead of|preview|expect\w*|could|may|might|bets?|odds|next week|tomorrow|week ahead"
+    r"|what to watch|attendu\w*|avant)\b",
+    re.I,
+)
+GREVE_RE = re.compile(r"\b(workers|union|labou?r|employees|grève)\b", re.I)
+
+
+def gros_evenement(titre):
+    """Décision de la Fed, publication du CPI ou de l'emploi US, attaque ou guerre."""
+    if GUERRE_RE.search(titre) and not GREVE_RE.search(titre):
+        return True
+    prevision = PREVISION_RE.search(titre) and not re.search(r"\bactual\b", titre, re.I)
+    if prevision:
+        return False
+    if FED_DECISION_RE.search(titre):
+        return True
+    return bool(CHIFFRES_RE.search(titre) and PUBLIE_RE.search(titre))
+
+
 # Bruit à ignorer : prix de détail locaux, bijoux, sport…
 BRUIT_RE = re.compile(
     r"gold (?:rate|price)s? today|today['’]?s gold|\b(?:14|18|22|24) ?(?:k|kt|carat)\b|jewel"
@@ -195,8 +228,12 @@ def importance(titre, bonus=0):
     """0 = bruit, 1 = info, 2 = important, 3 = majeur."""
     if BRUIT_RE.search(titre):
         return 0
-    if OR_RE.search(titre):
-        score = 3 if FORT_RE.search(titre) else 2
+    if OR_RE.search(titre) and FORT_RE.search(titre):
+        score = 3
+    elif gros_evenement(titre):
+        score = 3
+    elif OR_RE.search(titre):
+        score = 2
     elif EVENT_RE.search(titre):
         score = 2
     else:
@@ -270,7 +307,17 @@ def lien_html(n):
 
 
 def message(n):
-    cat = "Or" if n["or"] else "Macro"
+    t = n["titre"]
+    if n["or"]:
+        cat = "Or"
+    elif GUERRE_RE.search(t) and not GREVE_RE.search(t):
+        cat = "Géopolitique"
+    elif FED_DECISION_RE.search(t) or re.search(r"\b(fed|fomc|federal reserve)\b", t, re.I):
+        cat = "Fed"
+    elif CHIFFRES_RE.search(t):
+        cat = "Chiffres US"
+    else:
+        cat = "Macro"
     quand = depuis(n["date"])
     return (f"{NIVEAUX.get(n['score'], 'Info')} · {cat}\n"
             f"<b>{lien_html(n)}</b>\n"
