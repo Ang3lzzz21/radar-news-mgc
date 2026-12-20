@@ -127,10 +127,10 @@ def _colonnes(df, symbole):
     raise KeyError(symbole)
 
 
-def _telecharger(yf, lot, journal, threads=True):
+def _telecharger(yf, lot, journal, threads=True, periode="1y"):
     for essai in range(2):
         try:
-            return yf.download(lot, period="1y", interval="1d", group_by="ticker", auto_adjust=False,
+            return yf.download(lot, period=periode, interval="1d", group_by="ticker", auto_adjust=False,
                                actions=False, threads=threads, progress=False)
         except Exception as e:  # limite de débit, coupure réseau…
             journal.append(f"Yahoo ({len(lot)} symboles, essai {essai + 1}) : {type(e).__name__}: {e}"[:300])
@@ -138,8 +138,8 @@ def _telecharger(yf, lot, journal, threads=True):
     return None
 
 
-def charger_yahoo(symboles, journal):
-    """Un an de séances par symbole : par lots de 80, puis un second essai pour les manquants."""
+def charger_yahoo(symboles, journal, periode="1y"):
+    """Les séances de chaque symbole (un an par défaut) : par lots de 80, puis un second essai pour les manquants."""
     try:
         import yfinance as yf
     except ImportError:
@@ -161,14 +161,14 @@ def charger_yahoo(symboles, journal):
 
     for debut in range(0, len(symboles), 80):
         lot = symboles[debut:debut + 80]
-        lire(_telecharger(yf, lot, journal), lot)
+        lire(_telecharger(yf, lot, journal, periode=periode), lot)
         time.sleep(1)
     # Les erreurs passagères (limite de débit, cache de yfinance verrouillé) touchent
     # quelques symboles : on les redemande un par un.
     manques = [s for s in symboles if s not in donnees][:60]
     if manques:
         time.sleep(3)
-        lire(_telecharger(yf, manques, journal, threads=False), manques)
+        lire(_telecharger(yf, manques, journal, threads=False, periode=periode), manques)
     return donnees
 
 
@@ -234,6 +234,23 @@ def simuler(barres, n, systeme):
                "pris": not (regle["filtre"] and gagnant)}
         trades.append(pos)
     return trades
+
+
+def canal(cours, longueur):
+    """Canal d'écart-type (Std Dev Channel de TradingView) sur les `longueur` dernières clôtures.
+
+    Droite des moindres carrés, et écart-type des écarts entre le cours et la droite
+    (divisé par longueur − 1, comme TradingView). Renvoie la valeur de la droite à la
+    dernière séance, l'écart-type et la pente par séance.
+    """
+    y = cours[-longueur:]
+    n = len(y)
+    sx, sxx = n * (n - 1) / 2, (n - 1) * n * (2 * n - 1) / 6
+    sy, sxy = sum(y), sum(i * v for i, v in enumerate(y))
+    pente = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+    origine = (sy - pente * sx) / n
+    ecart = math.sqrt(sum((v - origine - pente * i) ** 2 for i, v in enumerate(y)) / (n - 1))
+    return origine + pente * (n - 1), ecart, pente
 
 
 def niveau_sortie(barres, t):

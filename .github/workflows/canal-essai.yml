@@ -1,0 +1,38 @@
+name: Essai du canal de régression (temporaire)
+
+# Fichier provisoire : place les actions du S&P 500 dans leur canal de
+# régression de 2500 séances. Rien n'est envoyé sur Telegram.
+on:
+  push:
+    branches: [claude/blissful-goldberg-ovo8fj]
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Installer yfinance
+        run: pip install -q -U -r requirements.txt
+
+      - name: Diagnostic
+        run: |
+          python3 canal_essai.py > sortie.txt 2>&1 || echo "Code de sortie : $?" >> sortie.txt
+
+      - name: Résultat en annotations
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          t = open("sortie.txt", encoding="utf-8", errors="replace").read()[-9000:]
+          code = lambda s: s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          for i in range(0, len(t), 900):
+              print(f"::notice title=Diagnostic {i // 900 + 1:02d}::" + code(t[i:i + 900]))
+          EOF
