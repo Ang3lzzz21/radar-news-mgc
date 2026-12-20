@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Scanner des Tortues
+"""Scanner des Tortues et du canal de régression
 
-Applique les règles des Tortues de Richard Dennis (1983) à une liste d'actions
-(le S&P 500 et votre liste perso) et vous écrit sur Telegram :
+Surveille une liste d'actions (le S&P 500 et votre liste perso) et vous écrit sur
+Telegram :
 - quand une action casse son plus haut de 20 jours (système 1) ou de 55 jours
-  (système 2) : signal d'achat, avec l'entrée, le stop et la sortie ;
+  (système 2), selon les règles des Tortues de Richard Dennis (1983) : signal
+  d'achat, avec l'entrée, le stop et la sortie ;
 - quand une action signalée touche sa sortie (plus bas de 10 ou 20 jours) ou
-  son stop (2 N).
+  son stop (2 N) ;
+- quand une action touche la ligne −3 ou −4 de son canal de régression de 2500
+  séances (le Std Dev Channel de leojez sur TradingView).
 
 Lancé par GitHub Actions toutes les 30 minutes pendant la séance de New York.
 Cours : Yahoo Finance (module yfinance).
@@ -66,8 +69,22 @@ UNIVERS = (os.environ.get("TORTUES_UNIVERS") or "sp500+perso").lower()
 # Votre capital, pour la taille d'une unité. Facultatif.
 CAPITAL = _capital(os.environ.get("CAPITAL"))
 
+
+def _ecarts(brut):
+    if brut is None or not brut.strip():
+        return (3.0, 4.0)
+    return tuple(sorted({float(x) for x in re.findall(r"\d+(?:\.\d+)?", brut)} - {0.0}))
+
+
+# Canal de régression (Std Dev Channel) : longueur en séances, et lignes du bas en
+# écarts-types sous la droite ("3,4" par défaut, "non" pour arrêter ces alertes).
+CANAL_LONGUEUR = max(20, int(re.sub(r"\D", "", os.environ.get("CANAL_LONGUEUR") or "") or 2500))
+CANAL_ECARTS = _ecarts(os.environ.get("CANAL_ECARTS"))
+
 # Au-delà, les signaux d'un même passage sont résumés en une ligne.
 SIGNAUX_DETAILLES = 25
+# Séances rejouées pour les Tortues : un an après les 55 séances de mise en route.
+SEANCES_TORTUES = 310
 
 # ======================================================================
 
@@ -127,10 +144,10 @@ def _colonnes(df, symbole):
     raise KeyError(symbole)
 
 
-def _telecharger(yf, lot, journal, threads=True):
+def _telecharger(yf, lot, journal, threads=True, periode="1y"):
     for essai in range(2):
         try:
-            return yf.download(lot, period="1y", interval="1d", group_by="ticker", auto_adjust=False,
+            return yf.download(lot, period=periode, interval="1d", group_by="ticker", auto_adjust=False,
                                actions=False, threads=threads, progress=False)
         except Exception as e:  # limite de débit, coupure réseau…
             journal.append(f"Yahoo ({len(lot)} symboles, essai {essai + 1}) : {type(e).__name__}: {e}"[:300])
@@ -138,15 +155,27 @@ def _telecharger(yf, lot, journal, threads=True):
     return None
 
 
-def charger_yahoo(symboles, journal):
-    """Un an de séances par symbole : par lots de 80, puis un second essai pour les manquants."""
+def periode_yahoo(seances):
+    """La plus courte période de Yahoo qui contient ce nombre de séances."""
+    for periode, nb in (("2y", 490), ("5y", 1240), ("10y", 2500)):
+        if seances <= nb:
+            return periode
+    return "max"
+
+
+def charger_yahoo(symboles, journal, periode="2y"):
+    """Cours de chaque symbole, par lots de 80, puis un second essai pour les manquants.
+
+    Renvoie les SEANCES_TORTUES dernières séances de chaque symbole, et toutes ses
+    clôtures pour le canal de régression.
+    """
     try:
         import yfinance as yf
     except ImportError:
         journal.append("Module yfinance absent : pip install -r requirements.txt")
-        return {}
+        return {}, {}
 
-    donnees = {}
+    donnees, clotures = {}, {}
 
     def lire(df, lot):
         if df is None or df.empty:
@@ -157,19 +186,20 @@ def charger_yahoo(symboles, journal):
             except Exception:
                 continue
             if len(b) >= 60:
-                donnees[s] = b
+                donnees[s] = b[-SEANCES_TORTUES:]
+                clotures[s] = [x["c"] for x in b]
 
     for debut in range(0, len(symboles), 80):
         lot = symboles[debut:debut + 80]
-        lire(_telecharger(yf, lot, journal), lot)
+        lire(_telecharger(yf, lot, journal, periode=periode), lot)
         time.sleep(1)
     # Les erreurs passagères (limite de débit, cache de yfinance verrouillé) touchent
     # quelques symboles : on les redemande un par un.
     manques = [s for s in symboles if s not in donnees][:60]
     if manques:
         time.sleep(3)
-        lire(_telecharger(yf, manques, journal, threads=False), manques)
-    return donnees
+        lire(_telecharger(yf, manques, journal, threads=False, periode=periode), manques)
+    return donnees, clotures
 
 
 # ----------------------------------------------------------------------
@@ -236,6 +266,23 @@ def simuler(barres, n, systeme):
     return trades
 
 
+def canal(cours, longueur):
+    """Canal d'écart-type (Std Dev Channel de TradingView) sur les `longueur` dernières clôtures.
+
+    Droite des moindres carrés, et écart-type des écarts entre le cours et la droite
+    (divisé par longueur − 1, comme TradingView). Renvoie la valeur de la droite à la
+    dernière séance, l'écart-type et la pente par séance.
+    """
+    y = cours[-longueur:]
+    n = len(y)
+    sx, sxx = n * (n - 1) / 2, (n - 1) * n * (2 * n - 1) / 6
+    sy, sxy = sum(y), sum(i * v for i, v in enumerate(y))
+    pente = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+    origine = (sy - pente * sx) / n
+    ecart = math.sqrt(sum((v - origine - pente * i) ** 2 for i, v in enumerate(y)) / (n - 1))
+    return origine + pente * (n - 1), ecart, pente
+
+
 def niveau_sortie(barres, t):
     """Niveau de sortie qui s'applique maintenant : plus bas (ou plus haut) de 10 ou 20 jours."""
     fenetre = barres[-SYSTEMES[t["systeme"]]["sortie"] - 1:-1]
@@ -244,6 +291,10 @@ def niveau_sortie(barres, t):
 
 def cle(symbole, t):
     return f"{symbole}|S{t['systeme']}|{'achat' if t['sens'] > 0 else 'vente'}|{t['date']}"
+
+
+def cle_canal(symbole, k):
+    return f"{symbole}|canal|{k:g}"
 
 
 # ----------------------------------------------------------------------
@@ -354,6 +405,45 @@ def exemple_signal(ordre, blocs):
     ])
 
 
+def bloc_canal(symbole, nom, k, barres, milieu, ecart, pente):
+    """Alerte du canal de régression : la ligne touchée, les niveaux et la pente."""
+    b = barres[-1]
+    c, crypto = b["c"], symbole.endswith("-USD")
+    jours_an = 365 if crypto else 252
+    niveaux = " · ".join(f"ligne −{e:g} : {nombre(milieu - e * ecart, c)}" for e in CANAL_ECARTS)
+    return "\n".join([
+        f"🎯 <b>{lien(symbole)}</b>" + (f" · {esc(nom)}" if nom else "") + f" · <b>ligne −{k:g} touchée</b>",
+        f"Cours {prix(c)} · plus bas du jour {prix(b['l'], c)}",
+        niveaux[0].upper() + niveaux[1:] + f" · milieu : {nombre(milieu, c)}",
+        f"Pente de la droite : {pourcent(pente * jours_an / milieu * 100)} par an · "
+        f"position {en_r((c - milieu) / ecart, True)} écarts-types",
+    ])
+
+
+def section_canal(alertes, blocs):
+    """Pour le message de test : les actions dans le niveau du canal, une alerte détaillée et comment la lire."""
+    if not alertes:
+        return (f"<b>Canal de régression :</b> aucune action ne touche sa ligne −{CANAL_ECARTS[0]:g} en ce moment. "
+                "Vous recevrez une alerte dès que ce sera le cas.")
+    lignes_ = " et ".join(f"−{k:g}" for k in CANAL_ECARTS)
+    ecarts_ = " et ".join(f"{k:g}" for k in CANAL_ECARTS)
+    return "\n".join([
+        f"<b>Canal de régression :</b> {pluriel(len(alertes), 'action', 'actions')} dans le niveau : "
+        + ", ".join(lien(a[0]) for a in alertes[:30]) + (" …" if len(alertes) > 30 else ""),
+        "",
+        "<b>Exemple d'alerte du canal :</b>",
+        "",
+        blocs[0],
+        "",
+        "<i>Comment la lire :</i>",
+        f"• <b>milieu</b> : la droite de régression des {CANAL_LONGUEUR} dernières clôtures, la tendance de fond",
+        f"• <b>lignes {lignes_}</b> : {ecarts_} écarts-types sous la droite ; l'écart-type est la distance habituelle "
+        "entre le cours et la droite",
+        "• <b>position</b> : où est le cours, en écarts-types au-dessus (+) ou en dessous (−) de la droite",
+        "• Pour une même ligne, nouvelle alerte seulement après une remontée d'au moins un écart-type",
+    ])
+
+
 def decouper(titre, blocs, sep="\n\n", limite=3800):
     """Regroupe les blocs en messages Telegram de taille raisonnable."""
     messages, courant = [], titre
@@ -411,10 +501,12 @@ def main():
         print("Aucune action à analyser : vérifiez listes/sp500.csv et listes/perso.txt.")
         return 1
     print(f"{len(symboles)} actions à analyser. Systèmes {' et '.join(map(str, SYSTEMES_ACTIFS))}, "
-          f"{'achats et ventes' if -1 in SENS_ACTIFS else 'achats seulement'}.")
+          f"{'achats et ventes' if -1 in SENS_ACTIFS else 'achats seulement'}. Canal de régression : "
+          + (f"{CANAL_LONGUEUR} séances, lignes {', '.join(f'−{k:g}' for k in CANAL_ECARTS)}." if CANAL_ECARTS else "arrêté."))
 
     journal = []
-    donnees = charger_yahoo(symboles, journal)
+    besoin = max(SEANCES_TORTUES, CANAL_LONGUEUR if CANAL_ECARTS else 0)
+    donnees, clotures = charger_yahoo(symboles, journal, periode_yahoo(besoin))
     manquants = [s for s in symboles if s not in donnees]
     print(f"Cours lus : {len(donnees)} sur {len(symboles)}.")
     if manquants:
@@ -458,6 +550,18 @@ def main():
         except Exception as e:  # une série bizarre ne bloque pas les autres
             print(f"  {s} : analyse impossible ({type(e).__name__}: {e})")
 
+    # Canal de régression de chaque action qui a assez d'historique (séance en cours
+    # comprise, comme TradingView).
+    infos_canal = {}
+    if CANAL_ECARTS:
+        for s, barres in donnees.items():
+            cl = clotures.get(s, [])
+            if barres[-1]["d"] < perime or len(cl) < CANAL_LONGUEUR:
+                continue
+            milieu, ecart, pente = canal(cl, CANAL_LONGUEUR)
+            if ecart > 0 and milieu > 0:
+                infos_canal[s] = (milieu, ecart, pente)
+
     etat = None if mode in ("test", "diagnostic") or not telegram_pret else charger_etat()
     premier = etat is None
     envoyes = {} if etat is None else etat["envoyes"]
@@ -484,8 +588,31 @@ def main():
         messages += decouper(f"🔚 <b>Tortues : {pluriel(len(fins), 'sortie', 'sorties')}</b>",
                              [ligne_sortie(s, t) for s, t in fins], sep="\n")
 
+    # Canal : une alerte quand le plus bas du jour touche une ligne du bas. Pour cette
+    # ligne, plus rien tant que l'action n'est pas remontée d'un écart-type au-dessus :
+    # pas d'alerte chaque jour pendant qu'elle reste dans le niveau.
+    alertes_canal, rearmes = [], []
+    for s, (milieu, ecart, pente) in infos_canal.items():
+        b = donnees[s][-1]
+        touches = [k for k in CANAL_ECARTS if b["l"] <= milieu - k * ecart]
+        rearmes += [cle_canal(s, k) for k in CANAL_ECARTS
+                    if cle_canal(s, k) in envoyes and k not in touches and b["c"] > milieu - (k - 1) * ecart]
+        if any(cle_canal(s, k) not in envoyes for k in touches):
+            alertes_canal.append((s, touches, milieu, ecart, pente))
+    alertes_canal.sort(key=lambda a: (-max(a[1]), (donnees[a[0]][-1]["c"] - a[2]) / a[3], a[0]))
+    blocs_canal = [bloc_canal(s, noms.get(s, ""), max(touches), donnees[s], milieu, ecart, pente)
+                   for s, touches, milieu, ecart, pente in alertes_canal]
+    titre_canal = (f"🎯 <b>Canal de régression : {pluriel(len(alertes_canal), 'action', 'actions')} dans le niveau</b>\n"
+                   f"<i>Canal de {CANAL_LONGUEUR} séances, lignes à {' et '.join(f'{k:g}' for k in CANAL_ECARTS)} "
+                   "écarts-types sous la droite. Vérifiez le graphique avant d'agir.</i>")
+    if alertes_canal:
+        messages += decouper(titre_canal, blocs_canal)
+
     print(f"Séance du {seance} : {len(ordre)} action(s) en signal d'entrée, {len(sorties)} sortie(s) "
           f"de trades fictifs sur les deux dernières séances.")
+    if CANAL_ECARTS:
+        print(f"Canal de régression : {len(infos_canal)} actions avec au moins {CANAL_LONGUEUR} séances, "
+              f"{len(alertes_canal)} nouvelle(s) dans le niveau.")
 
     if mode == "diagnostic":
         print()
@@ -507,8 +634,16 @@ def main():
             if o:
                 ligne += f" ; {len(o)} en cours, {en_r(sum(o) / len(o), True)} R en moyenne"
             print(ligne + ".")
+        if CANAL_ECARTS:
+            print()
+            if alertes_canal:
+                print(texte_brut(decouper(titre_canal, blocs_canal)[0])[:2500])
+                print()
+            bas = sorted(((donnees[s][-1]["c"] - m) / e, s) for s, (m, e, _) in infos_canal.items())
+            print("Les plus bas dans leur canal : " + ", ".join(f"{s} ({en_r(z, True)})" for z, s in bas[:12]))
         print(f"Résumé : {len(donnees)} cours lus sur {len(symboles)}, séance du {seance}, "
-              f"{len(ordre)} signal(aux) d'entrée, durée {time.time() - t_debut:.0f} s.")
+              f"{len(ordre)} signal(aux) d'entrée, {len(alertes_canal)} dans le niveau du canal, "
+              f"durée {time.time() - t_debut:.0f} s.")
         return 0
 
     if not telegram_pret:
@@ -526,14 +661,17 @@ def main():
         if mode == "test":
             texte = (f"🧪 <b>Test du scanner des Tortues</b>\nLa connexion à Telegram fonctionne. "
                      f"{len(donnees)} actions lues, séance du {jour(seance)}.")
+            parties = []
             if ordre:
                 texte += ("\n\nSignaux des deux dernières séances : " + ", ".join(lien(s) for (s, _, _), _ in ordre[:30])
                           + (" …" if len(ordre) > 30 else ""))
-                messages_test = decouper(texte, [exemple_signal(ordre, blocs)])
+                parties.append(exemple_signal(ordre, blocs))
             else:
-                texte += ("\nAucun signal sur les deux dernières séances : l'exemple de signal détaillé "
+                texte += ("\nAucun signal des Tortues sur les deux dernières séances : l'exemple de signal détaillé "
                           "s'affichera au prochain test qui en trouve un.")
-                messages_test = [texte]
+            if CANAL_ECARTS:
+                parties.append(section_canal(alertes_canal, blocs_canal))
+            messages_test = decouper(texte, parties)
             for m in messages_test:
                 envoyer(m)
             print("Message de test envoyé" + (f" ({len(messages_test)} messages)." if len(messages_test) > 1 else "."))
@@ -543,10 +681,14 @@ def main():
         if premier:
             etat = {"envoyes": envoyes}
             systemes = " ou ".join(f"de {SYSTEMES[s]['entree']} jours (système {s})" for s in SYSTEMES_ACTIFS)
+            canal_ = (f" Et aussi quand une action touche la ligne {' ou '.join(f'−{k:g}' for k in CANAL_ECARTS)} "
+                      f"de son canal de régression de {CANAL_LONGUEUR} séances." if CANAL_ECARTS else "")
             envoyer("✅ <b>Scanner des Tortues en marche</b>\n"
                     f"Je surveille {len(donnees)} actions toutes les 30 minutes pendant la séance de New York. "
                     f"Je vous écris quand une action casse son plus {'haut ou son plus bas' if -1 in SENS_ACTIFS else 'haut'} "
-                    f"{systemes}, puis quand elle touche sa sortie ou son stop.")
+                    f"{systemes}, puis quand elle touche sa sortie ou son stop.{canal_}")
+        for c_ in rearmes:
+            envoyes.pop(c_, None)
         try:
             if ordre:
                 for m in decouper(titre, blocs):
@@ -560,9 +702,16 @@ def main():
                     envoyer(m)
                 for s, t in fins:
                     envoyes[cle(s, t) + "|fin"] = maintenant
+            if alertes_canal:
+                for m in decouper(titre_canal, blocs_canal):
+                    envoyer(m)
+                for s, touches, *_ in alertes_canal:
+                    for k in touches:
+                        envoyes[cle_canal(s, k)] = maintenant
         finally:
             sauver_etat(etat)
-        print(f"Envoyé : {len(ordre)} signal(aux), {len(fins)} sortie(s).")
+        print(f"Envoyé : {len(ordre)} signal(aux), {len(fins)} sortie(s), {len(alertes_canal)} alerte(s) du canal"
+              + (f" ; {len(rearmes)} ligne(s) du canal réarmée(s)." if rearmes else "."))
         return 0
     except ErreurTelegram as e:
         print(f"ERREUR : {e}")
