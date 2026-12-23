@@ -1,4 +1,4 @@
-name: Scanner Tortues
+name: Canal de régression
 
 on:
   schedule:
@@ -18,7 +18,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: tortues
+  group: canal
   cancel-in-progress: false
 
 jobs:
@@ -36,20 +36,17 @@ jobs:
       - name: Installer yfinance
         run: pip install -q -U -r requirements.txt
 
-      - name: Chercher les signaux (Tortues et canal de régression)
+      - name: Chercher les actions au bas de leur canal
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          CAPITAL: ${{ vars.CAPITAL }}
-          TORTUES_SYSTEMES: ${{ vars.TORTUES_SYSTEMES }}
-          TORTUES_SENS: ${{ vars.TORTUES_SENS }}
-          TORTUES_UNIVERS: ${{ vars.TORTUES_UNIVERS }}
           CANAL_LONGUEUR: ${{ vars.CANAL_LONGUEUR }}
           CANAL_ECARTS: ${{ vars.CANAL_ECARTS }}
+          CANAL_UNIVERS: ${{ vars.CANAL_UNIVERS }}
           MODE: ${{ inputs.mode || 'normal' }}
-        run: python3 tortues.py
+        run: python3 canal.py
 
-      - name: Mémoriser les signaux envoyés
+      - name: Mémoriser les alertes envoyées
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,7 +55,7 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add etat
-            git commit -q -m "Tortues : signaux envoyés"
+            git commit -q -m "Canal : alertes envoyées"
             remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
             for essai in 1 2 3; do
               git pull -q --rebase "$remote" "$GITHUB_REF_NAME" && git push -q "$remote" "HEAD:$GITHUB_REF_NAME" && break
