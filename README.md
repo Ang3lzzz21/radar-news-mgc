@@ -114,25 +114,32 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 
 ## Copieur de meme coins (argent fictif)
 
-`copieur.py` cherche les meilleurs traders de meme coins sur Solana, écoute leurs wallets en direct et copie leurs achats et leurs ventes **en argent fictif**, au prix réel du moment. Il n'envoie aucune transaction et ne demande **aucune clé privée**.
+`copieur.py` cherche les meilleurs traders de meme coins sur Solana, écoute leurs wallets en direct et copie leurs achats et leurs ventes quelques secondes après eux. Tout se fait **en argent fictif**, au prix réel du moment : il n'envoie aucune transaction et ne demande **aucune clé privée**. Ne donnez jamais la vôtre.
 
-- **Choix des traders** : classement des 30 derniers jours, renouvelé toutes les 6 heures. Sont écartés les robots trop rapides, les wallets inactifs, ceux qui ont peu de trades et ceux dont le gain vient d'une seule journée. Un trader dont 10 copies ne rapportent rien est écarté aussi.
-- **Avant chaque achat** : liquidité d'au moins 30 000 $, création de tokens et gel désactivés, pas de rug signalé, 40 % au plus chez les 10 premiers wallets, revente possible.
-- **Vente** : quand le trader vend, à -30 %, la moitié à +100 %, ou après 24 heures. Les seuils sont vérifiés toutes les 10 secondes environ : une chute brutale peut coûter bien plus que 30 %.
+- **Choix des traders** : les meilleurs des 30 derniers jours, revus toutes les 6 heures. Sont écartés les robots trop rapides, les wallets inactifs, ceux qui ont peu de trades et ceux dont le gain vient surtout d'une seule journée. Un trader est aussi écarté si 10 copies n'ont rien rapporté.
+- **Avant chaque achat** : au moins 30 000 $ de liquidité, création de tokens et gel désactivés, pas de signalement suspect, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible, et un prix qui n'a pas déjà pris plus de 15 %.
+- **Vente** : quand le trader vend, à -30 %, la moitié à +100 %, ou après 24 heures. Les prix sont vérifiés toutes les 10 à 30 secondes : une chute brutale peut coûter bien plus que 30 %.
+- **Bilan** sur Telegram chaque jour, avec le résultat de chaque trader copié. Les frais et un prix d'exécution moins bon sont comptés.
 
-**Il doit tourner en continu** sur un ordinateur ou un serveur allumé : GitHub Actions est trop lent.
+### Mise en route
+
+Le copieur doit tourner **en continu**, sur un ordinateur ou un petit serveur qui reste allumé. GitHub Actions ne convient pas.
+
+1. Installez [Python](https://www.python.org/downloads/) 3.10 ou plus récent, puis téléchargez ce dépôt (bouton **Code**, puis **Download ZIP**).
+2. Créez une clé gratuite sur [solanatracker.io](https://www.solanatracker.io/data-api) : elle donne accès au classement des traders. Le bot l'utilise 4 fois par jour.
+3. Copiez `copieur.env.exemple` sous le nom `copieur.env` et remplissez-le. Ce fichier contient vos clés : **ne le mettez jamais sur GitHub**.
+4. Dans le dossier du dépôt, lancez (sous Windows, écrivez `py` à la place de `python3`) :
 
 ```
-pip install -r requirements-copieur.txt
-export SOLANATRACKER_API_KEY=...   # obligatoire (solanatracker.io)
-export JUPITER_API_KEY=...         # conseillé (portal.jup.ag)
-export SOLANA_RPC_URL=https://...  # conseillé : le serveur public de Solana est limité
-export TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=...
+python3 -m pip install -r requirements-copieur.txt
+python3 copieur.py test      # envoie un message d'essai sur Telegram
 python3 copieur.py traders   # montre les traders choisis
-python3 copieur.py           # lance le copieur
-python3 copieur.py bilan     # gains, pertes et résultat par trader
+python3 copieur.py           # lance le copieur (Ctrl+C pour l'arrêter)
+python3 copieur.py bilan     # montre les gains et les pertes
 ```
 
-Réglages, en variables d'environnement : `COPIEUR_CAPITAL` (10 SOL), `COPIEUR_MISE` (0.1), `COPIEUR_POSITIONS_MAX` (10), `COPIEUR_PERTE_JOUR_MAX` (0.5 SOL), `COPIEUR_NB_TRADERS` (10), `COPIEUR_STOP` (0.30), `COPIEUR_OBJECTIF` (1.0), `COPIEUR_LIQUIDITE_MIN`, `COPIEUR_TOP10_MAX`, `COPIEUR_DUREE_MAX_H`, `COPIEUR_RETARD_MAX`.
+Le serveur Solana public suffit pour essayer, mais il coupe souvent et répond parfois en retard. Pour un usage continu, mettez dans `SOLANA_RPC_URL` l'adresse d'un fournisseur comme [Helius](https://www.helius.dev/pricing), qui a un forfait gratuit.
 
-Un bon résultat fictif ne garantit rien en réel.
+Pour repartir de zéro, par exemple après avoir changé `COPIEUR_CAPITAL`, arrêtez le copieur et supprimez `etat/copieur.json`.
+
+Un bon résultat fictif ne garantit rien en réel. La plupart des meme coins finissent près de zéro.
