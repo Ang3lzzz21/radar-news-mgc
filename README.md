@@ -125,7 +125,7 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 
 Le copieur doit tourner **en continu**, sur un ordinateur ou un petit serveur qui reste allumé. GitHub Actions ne convient pas.
 
-1. Installez [Python](https://www.python.org/downloads/) 3.10 ou plus récent, puis téléchargez ce dépôt (bouton **Code**, puis **Download ZIP**).
+1. Installez [Python](https://www.python.org/downloads/) 3.11 ou plus récent, puis téléchargez ce dépôt (bouton **Code**, puis **Download ZIP**).
 2. Créez une clé gratuite sur [solanatracker.io](https://www.solanatracker.io/data-api) : elle donne accès au classement des traders. Le bot l'utilise 4 fois par jour.
 3. Copiez `copieur.env.exemple` sous le nom `copieur.env` et remplissez-le. Ce fichier contient vos clés : **ne le mettez jamais sur GitHub**.
 4. Dans le dossier du dépôt, lancez (sous Windows, écrivez `py` à la place de `python3`) :
