@@ -114,29 +114,72 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 
 ## Copieur de meme coins (argent fictif)
 
-`copieur.py` cherche les meilleurs traders de meme coins sur Solana, écoute leurs wallets en direct et copie leurs achats et leurs ventes quelques secondes après eux. Tout se fait **en argent fictif**, au prix réel du moment : il n'envoie aucune transaction et ne demande **aucune clé privée**. Ne donnez jamais la vôtre.
+`copieur.py` cherche des traders de meme coins sur Solana, vérifie s'il rapporterait de les **copier**, puis copie en direct ceux qui passent ce test. Tout se fait **en argent fictif**, au prix réel du moment : il n'envoie aucune transaction et ne demande **aucune clé privée**. Ne donnez jamais la vôtre.
 
-- **Choix des traders** : les meilleurs des 30 derniers jours, revus toutes les 6 heures. Sont écartés les robots trop rapides, les wallets inactifs, ceux qui ont peu de trades et ceux dont le gain vient surtout d'une seule journée. Un trader est aussi écarté si 10 copies n'ont rien rapporté.
+### Résultat des essais (25 décembre 2026)
+
+**Copier les bons traders fait perdre de l'argent.** Leurs vrais trades ont été rejoués au prix de chaque seconde, frais compris :
+
+| Méthode | Trades | Résultat moyen par trade |
+| --- | --- | --- |
+| 26 traders connus : ce qu'ils gagnent, eux | 446 | **+31 %** |
+| Les copier 4 secondes après (le délai du bot) | 187 | **-10 %** |
+| Les copier 1 seconde après | 184 | -4 % |
+| Acheter quand au moins deux d'entre eux ont pris le même token | 48 | -14 % |
+
+- **Pourquoi** : d'autres robots achètent dans les mêmes secondes. On achète plus cher que le trader et on revend moins cher que lui. Même sans aucun frais, la copie à 4 secondes perd 7 %. Dans plus de la moitié des cas, le prix a déjà trop monté et le bot refuse d'acheter.
+- **Les traders plus lents** ne font pas mieux. Copier tous les ordres de 20 d'entre eux aurait rapporté 6 % par token sur les 30 jours qui les ont fait entrer au classement, mais perdu 8 % juste avant : leur bon mois tenait surtout à la chance.
+- **Un seul trader** restait rentable à copier. Mais ses 24 derniers gros tokens sont tous tombés à zéro, le plus souvent moins de cinq minutes après sa vente. Au moindre retard, on perd tout : le bot écarte ce genre de trader.
+- **La sélection du bot**, lancée ce jour-là sur 78 traders, n'en a retenu **aucun**.
+
+### Fonctionnement
+
+- **Choix des traders**, tous les dix jours : les traders connus qui gagnent et ceux du classement au rythme humain. Le bot rejoue 8 de leurs trades avec son retard, ses frais et ses règles, puis 24 autres si ce premier essai est gagnant. Il ne garde que ceux dont la copie aurait nettement rapporté, et aucun de ceux dont les tokens tombent à zéro. **Si personne ne passe, il n'achète rien.** Un trader est aussi écarté si 10 copies n'ont rien rapporté.
 - **Avant chaque achat** : au moins 30 000 $ de liquidité, création de tokens et gel désactivés, pas de signalement suspect, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible, et un prix qui n'a pas déjà pris plus de 15 %.
 - **Vente** : quand le trader vend, à -30 %, la moitié à +100 %, ou après 24 heures. Les prix sont vérifiés toutes les 10 à 30 secondes : une chute brutale peut coûter bien plus que 30 %.
 - **Bilan** sur Telegram chaque jour, avec le résultat de chaque trader copié. Les frais et un prix d'exécution moins bon sont comptés.
 
-### Mise en route
+### Mise en route sur un petit serveur
 
-Le copieur doit tourner **en continu**, sur un ordinateur ou un petit serveur qui reste allumé. GitHub Actions ne convient pas.
+Vu les essais ci-dessus, **le copieur n'achètera sans doute rien** : il vérifie les traders tous les dix jours et vous prévient si l'un d'eux devient copiable. Le serveur coûte quelques dollars par mois : ne le louez que si cette surveillance vous intéresse.
 
-1. Installez [Python](https://www.python.org/downloads/) 3.11 ou plus récent, puis téléchargez ce dépôt (bouton **Code**, puis **Download ZIP**).
-2. Créez une clé gratuite sur [solanatracker.io](https://www.solanatracker.io/data-api) : elle donne accès au classement des traders. Le bot l'utilise 4 fois par jour.
-3. Copiez `copieur.env.exemple` sous le nom `copieur.env` et remplissez-le. Ce fichier contient vos clés : **ne le mettez jamais sur GitHub**.
-4. Dans le dossier du dépôt, lancez (sous Windows, écrivez `py` à la place de `python3`) :
+Tout se fait depuis un téléphone, sans terminal :
+
+1. Préparez trois valeurs : le **token** de votre bot et votre **Id** Telegram (les mêmes que pour le radar, voir plus haut), et une **clé gratuite** de [solanatracker.io](https://www.solanatracker.io/data-api).
+2. Dans une note, collez ce texte et remplacez les trois valeurs après les `=` :
+
+```
+#!/bin/bash
+curl -fsSL --retry 10 --retry-all-errors https://raw.githubusercontent.com/Ang3lzzz21/radar-news-mgc/main/serveur.sh > /root/serveur.sh
+bash /root/serveur.sh <<FIN
+TELEGRAM_BOT_TOKEN = collez ici
+TELEGRAM_CHAT_ID = collez ici
+SOLANATRACKER_API_KEY = collez ici
+FIN
+```
+
+3. Chez [DigitalOcean](https://www.digitalocean.com/pricing/droplets), créez un **Droplet** : **Ubuntu 24.04**, la taille la moins chère, connexion par mot de passe. Dans **Additional Options**, activez **Startup scripts** et collez-y votre texte. Validez.
+4. En quelques minutes, vous recevez sur Telegram une vérification, puis « Copieur en marche ». Rien au bout de dix minutes ? Le token ou l'Id est faux : supprimez le serveur et recommencez.
+
+Le serveur redémarre le bot tout seul après une panne, et prend chaque jour la dernière version de ce dépôt. **Pour ne plus payer, supprimez le Droplet** (Destroy) : l'éteindre ne suffit pas. Évitez Hetzner, qui a [déclaré interdire](https://www.theblock.co/post/165976/host-of-10-of-ethereum-nodes-prohibits-crypto-usage-discussing-consequences) les programmes liés aux cryptos.
+
+Dans la console du serveur, `sudo copieur` montre les commandes : bilan, journal, arrêt, changement de clés. Sur un autre serveur Ubuntu 24.04, téléchargez `serveur.sh` et lancez `sudo bash serveur.sh`.
+
+### Sur un ordinateur
+
+Il faut [Python](https://www.python.org/downloads/) 3.11 ou plus récent, et un ordinateur qui reste allumé. GitHub Actions ne convient pas. Téléchargez ce dépôt (bouton **Code**, puis **Download ZIP**), copiez `copieur.env.exemple` sous le nom `copieur.env` et remplissez-le. Ce fichier contient vos clés : **ne le mettez jamais sur GitHub**. Ensuite, dans le dossier du dépôt (sous Windows, écrivez `py` à la place de `python3`) :
 
 ```
 python3 -m pip install -r requirements-copieur.txt
-python3 copieur.py test      # envoie un message d'essai sur Telegram
-python3 copieur.py traders   # montre les traders choisis
+python3 copieur.py test      # vérifie chaque service et vous écrit sur Telegram
+python3 copieur.py traders   # vérifie les traders (quelques minutes) et montre ceux qui passent
 python3 copieur.py           # lance le copieur (Ctrl+C pour l'arrêter)
 python3 copieur.py bilan     # montre les gains et les pertes
 ```
+
+### Bon à savoir
+
+Vérifier les traders demande environ 500 requêtes sur les 2 500 gratuites du mois chez Solana Tracker : évitez de lancer `traders` trop souvent. Pour un seul trader, ajoutez l'adresse de son wallet : `traders ADRESSE` n'en demande qu'une trentaine.
 
 Le serveur Solana public suffit pour essayer, mais il coupe souvent et répond parfois en retard. Pour un usage continu, mettez dans `SOLANA_RPC_URL` l'adresse d'un fournisseur comme [Helius](https://www.helius.dev/pricing), qui a un forfait gratuit.
 
