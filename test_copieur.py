@@ -70,22 +70,159 @@ def test_refus_token():
 
 
 def trader(**k):
-    t = {"wallet": W, "invested": 10000, "counts": {"trades": 300}, "winRate": 60,
-         "period": {"realized": 8000, "tradingDays": 20, "days": {"maxSinglePnl": 1000}},
+    t = {"wallet": W, "counts": {"trades": 300, "buys": 150, "sells": 150},
+         "period": {"realized": 8000, "volume": 90000, "tradingDays": 20,
+                    "days": {"maxSinglePnl": 1000, "losing": 4}},
          "tokens": {"closed": 50, "profitable": 30}, "timing": {"lastTrade": time.time() * 1000}}
     t.update(k)
     return t
 
 
-def test_noter_trader():
+def test_rythme_humain():
     n = time.time()
-    assert c.noter_trader(trader(), n) > 0
-    assert c.noter_trader(trader(counts={"trades": 90000}), n) is None
-    assert c.noter_trader(trader(tokens={"closed": 5, "profitable": 5}), n) is None
-    assert c.noter_trader(trader(timing={"lastTrade": (n - 9 * 86400) * 1000}), n) is None
-    assert c.noter_trader(trader(identity={"type": "kol", "tags": ["bot"]}), n) is None
-    assert c.noter_trader(trader(invested=None), n) is None
-    assert "+8 000 $" in c.ligne_trader(trader()) and "60%" in c.ligne_trader(trader())
+    assert c.rythme_humain(trader(), n)
+    for change in ({"counts": {"trades": 90000, "buys": 45000, "sells": 45000}},   # robot
+                   {"counts": {"trades": 300, "buys": 10, "sells": 290}},          # tokens reçus
+                   {"tokens": {"closed": 50, "profitable": 49}},                   # trop beau
+                   {"tokens": {"closed": 0, "profitable": 0}},
+                   {"timing": {"lastTrade": (n - 9 * 86400) * 1000}}, {"period": {"realized": None}},
+                   {"period": {**trader()["period"], "days": {"losing": 0}}},
+                   {"period": {**trader()["period"], "days": {"losing": 4, "maxSinglePnl": 7000}}},
+                   {"identity": {"type": "kol", "tags": ["bot"]}}):
+        assert not c.rythme_humain(trader(**change), n), change
+
+
+def echange(heure, de, vers, q_de, q_vers, usd, capi=10**6):
+    return {"time": heure * 1000, "volume": {"usd": usd},
+            "from": {"address": de, "amount": q_de, "marketCap": capi},
+            "to": {"address": vers, "amount": q_vers, "marketCap": capi}}
+
+
+def test_lire_positions():
+    a, b = c.lire_positions([  # dans le désordre, comme l'API
+        echange(130, M, WSOL, 150, 3, 300), echange(100, WSOL, M, 1, 100, 100),
+        echange(120, M, USDC, 50, 100, 100), echange(110, USDC, M, 100, 100, 100),
+        echange(140, X, M, 5, 5, 50), echange(150, WSOL, X, 1, 10, 100, 777), echange(160, WSOL, USDC, 1, 100, 100)])
+    assert (a["mint"], a["debut"], a["prix"], a["fin"]) == (M, 100, 1.0, 130)
+    assert a["ventes"] == [(120, 0.25, 2.0), (130, 1.0, 2.0)]
+    assert (b["mint"], b["fin"], b["ventes"], b["capitalisation"]) == (X, None, [], 777)
+
+
+def test_rejouer():
+    def p(ventes=()):
+        return {"debut": 1000, "prix": 1.0, "ventes": list(ventes), "fin": None}
+    # 2 % perdus à l'achat et à la vente, puis 1 % de la mise par ordre
+    assert c.rejouer(p([(1100, 1.0, 9)]), [(1000, 1), (1050, 1.5), (1104, 2)]) == pytest.approx(
+        2 * 0.98 / 1.02 - 1 - 0.02)
+    # ventes en deux fois : 50 % à 1.5, le reste à 1.2
+    assert c.rejouer(p([(1050, .5, 9), (1100, 1.0, 9)]), [(1000, 1), (1054, 1.5), (1104, 1.2)]) == pytest.approx(
+        (1.5 + 1.2) / 2 * 0.98 / 1.02 - 1 - 0.03)
+    assert c.rejouer(p(), [(1000, 1), (1003, 1.14)]) is None         # déjà trop monté
+    assert c.rejouer(p(), []) is None
+    # jamais revendu par le trader : le stop nous sort au prix du moment, pas à -30 %
+    assert c.rejouer(p(), [(1000, 1), (1030, 0.4), (5000, 9)]) == pytest.approx(0.4 * 0.98 / 1.02 - 1 - 0.02)
+    # +150 % : la moitié est vendue, le reste à la fin
+    assert c.rejouer(p(), [(1000, 1), (1030, 2.5), (1200, 2)]) == pytest.approx(
+        (2.5 + 2) / 2 * 0.98 / 1.02 - 1 - 0.03)
+
+
+def test_lire_prix(monkeypatch):
+    demandes = []
+
+    def tracker(chemin, **k):
+        demandes.append((k["type"], k["time_from"], k["time_to"]))
+        return {"oclhv": [{"time": k["time_from"], "close": 1.0}, {"time": k["time_from"] + 1, "close": 999.0},
+                          {"time": k["time_from"] + 2, "close": 0}]}
+    monkeypatch.setattr(c, "tracker", tracker)
+    # le prix payé par le trader sert de départ : souvent, personne n'échange juste après lui
+    assert c.lire_prix({"mint": M, "debut": 1000, "prix": 1.1, "fin": 1100}) == [(1000, 1.1), (1000, 1.0)]
+    assert demandes == [("1s", 1000, 1130)]
+    demandes.clear()  # gardé plusieurs jours : on s'arrête comme le bot, après 24 h
+    assert c.lire_prix({"mint": M, "debut": 1000, "prix": 1.0, "fin": None}) == [
+        (1000, 1.0), (1000, 1.0), (2859, 1.0)]
+    assert demandes == [("1s", 1000, 2800), ("1m", 2800, 1000 + 86400 + 30)]
+    monkeypatch.setattr(c, "tracker", lambda *a, **k: {"oclhv": []})
+    assert c.lire_prix({"mint": M, "debut": 1000, "prix": 1.0, "fin": 1100}) == []
+
+
+@pytest.fixture
+def marche(monkeypatch):
+    """Faux Solana Tracker : un wallet, 40 tokens ; `fois` = prix de revente, `apres` = prix 4 s après lui."""
+    class Marche:
+        fois, apres, liquidite, tokens, demandes, pannes = [2.0], 1.0, 90000, 40, [], set()
+        jupiter_en_panne = False
+    m, t0 = Marche(), time.time() - 5 * 86400
+
+    def http_json(url, entetes=None):
+        if "jup.ag" in url:
+            if m.jupiter_en_panne:
+                raise c.ErreurApi("code 429")
+            return [{"id": url.split("query=")[1], "liquidity": m.liquidite}]
+        assert entetes == {"x-api-key": "cle"}
+        chemin = url.split("solanatracker.io")[1]
+        m.demandes.append(chemin)
+        if any(w in chemin for w in m.pannes):
+            raise c.ErreurApi("code 429")
+        if chemin.startswith("/v2/pnl/leaderboard/kols"):
+            return {"traders": [trader(identity={"name": "Connu"}), trader(wallet="P" * 44, period={
+                "realized": 6000, "volume": 900000, "tradingDays": 20})]}
+        if chemin.startswith("/v2/pnl/leaderboard/top"):
+            page2 = "cursor=suite" in chemin
+            return {"traders": [trader(wallet=("Z" if page2 else "Y") * 44), trader(wallet="R" * 44, counts={
+                "trades": 90000})], "pagination": {"nextCursor": None if page2 else "suite"}}
+        if chemin.startswith("/wallet/"):
+            return {"trades": [e for i in range(m.tokens) for e in (
+                echange(t0 + i * 1000, WSOL, f"T{i}", 1, 100, 100),
+                echange(t0 + i * 1000 + 60, f"T{i}", WSOL, 100, 1, 100))]}
+        i = int(chemin.split("?")[0].removeprefix("/chart/T"))
+        d = int(t0 + i * 1000)
+        return {"oclhv": [{"time": d, "close": 1.0}, {"time": d + 3, "close": m.apres},
+                          {"time": d + 62, "close": m.fois[i % len(m.fois)]}]}
+    monkeypatch.setenv("SOLANATRACKER_API_KEY", "cle")
+    monkeypatch.setattr(c, "http_json", http_json)
+    monkeypatch.setattr(c.time, "sleep", lambda s: None)
+    monkeypatch.setattr(c.random, "shuffle", lambda l: None)
+    m.demandes = []
+    return m
+
+
+def test_juger(marche):
+    n = time.time()
+    bon, texte = c.juger(W, n)
+    assert bon and texte == "+90% par copie, à 0% près (24 copies)"
+    assert len(marche.demandes) == 1 + 8 + 24
+    marche.liquidite = 3                                # tokens tombés à zéro
+    assert c.juger(W, n)[0] is False and "arnaques" in c.juger(W, n)[1]
+    marche.jupiter_en_panne = True                      # on ne sait pas : surtout ne pas accuser le trader
+    with pytest.raises(c.ErreurApi):
+        c.juger(W, n)
+    marche.jupiter_en_panne = False
+    marche.liquidite, marche.fois = 90000, [0.9]        # copie perdante : on s'arrête au premier essai
+    marche.demandes.clear()
+    assert c.juger(W, n) == (False, "-16% par copie (8 copies)")
+    assert len(marche.demandes) == 1 + 8
+    marche.fois = [3.0] * 8 + [3.0, 0.4, 0.4, 0.9] * 8  # le second essai ne confirme pas le premier
+    assert c.juger(W, n) == (False, "+11% par copie, à 35% près (24 copies)")
+    marche.fois, marche.apres = [2.0], 1.5              # tout le monde achète derrière lui
+    assert c.juger(W, n) == (False, "le prix monte trop vite après lui")
+    marche.apres, marche.tokens = 1.0, 19
+    assert c.juger(W, n) == (False, "trop peu de trades sur des tokens assez gros (19)")
+
+
+def test_trouver_traders(marche, capsys):
+    bons = c.trouver_traders()  # le wallet P gagne trop peu par rapport à son volume, R est un robot
+    assert [(t["wallet"][0], t["nom"]) for t in bons] == [("W", "Connu"), ("Y", "YYYY…YYYY"), ("Z", "ZZZZ…ZZZZ")]
+    assert "✅ Connu : +90% par copie" in capsys.readouterr().out
+    assert [t["wallet"][0] for t in c.trouver_traders(ecartes={W, "Z" * 44})] == ["Y"]
+    marche.pannes = {"/wallet/Y"}
+    assert [t["wallet"][0] for t in c.trouver_traders()] == ["W", "Z"]
+    marche.pannes = {"/wallet/"}  # quota épuisé : surtout ne pas conclure « aucun trader »
+    with pytest.raises(c.ErreurApi):
+        c.trouver_traders()
+    marche.pannes.clear()
+    marche.demandes.clear()
+    assert [t["wallet"] for t in c.trouver_traders(wallets=[X])] == [X]
+    assert not any("leaderboard" in d for d in marche.demandes)
 
 
 def test_transaction_relue_si_serveur_sature(monkeypatch):
@@ -304,28 +441,75 @@ def test_trades_pendant_une_coupure(bot, monkeypatch):
 
 
 def test_boucle_traders(bot, monkeypatch):
-    """Classement et wallets manuels réunis ; une panne qui dure n'est signalée qu'une fois."""
+    """Une panne n'est signalée qu'une fois ; le choix dure dix jours, même après un redémarrage."""
     monkeypatch.setenv("SOLANATRACKER_API_KEY", "cle")
-    monkeypatch.setenv("COPIEUR_WALLETS", f"{X}, pas-un-wallet")
-    reponses = [c.ErreurApi("code 401"), c.ErreurApi("code 401"), {"traders": [trader()]}]
+    choisi = {"wallet": W, "nom": "<Toto>", "resultat": "+9% par copie"}
+    reponses = [c.ErreurApi("code 401"), c.ErreurApi("code 401"), [choisi], [], KeyError("period"), KeyError("period")]
 
-    def http_json(url, entetes):
-        assert entetes == {"x-api-key": "cle"} and "days=30" in url
+    def trouver_traders(ecartes):
         r = reponses.pop(0)
         if isinstance(r, Exception):
             raise r
         return r
 
-    async def pause(s):
-        if not reponses:
-            raise asyncio.CancelledError
-    monkeypatch.setattr(c, "http_json", http_json)
-    monkeypatch.setattr(c.asyncio, "sleep", pause)
+    pauses = []
+
+    def tours(n):
+        async def pause(s):
+            nonlocal n
+            n -= 1
+            pauses.append(s)
+            if not n:
+                raise asyncio.CancelledError
+        monkeypatch.setattr(c.asyncio, "sleep", pause)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(bot.boucle_traders())
+    monkeypatch.setattr(c, "trouver_traders", trouver_traders)
     bot.traders = set()
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(bot.boucle_traders())
-    assert bot.traders == {W, X}
-    assert len(bot.messages) == 2 and "indisponible" in bot.messages[0] and W in bot.messages[1]
+    tours(5)
+    assert bot.traders == {W} and len(reponses) == 3 and pauses[:4] == [21600, 21600, 3600, 3600]
+    assert len(bot.messages) == 3 and "Je vérifie" in bot.messages[0]
+    assert "impossible" in bot.messages[1] and "&lt;Toto&gt;" in bot.messages[2]
+
+    monkeypatch.setenv("COPIEUR_WALLETS", f"{X}, pas-un-wallet")  # redémarrage, avec un wallet en plus
+    bot.p = c.Portefeuille(bot.p.fichier)
+    tours(1)
+    assert bot.traders == {W, X} and len(reponses) == 3 and "non vérifié" in bot.messages[3]
+    bot.p.e["traders"][W] = {"copies": c.ESSAI_TRADER, "gagnantes": 0, "gain": -0.1}
+    tours(1)
+    assert bot.traders == {X}
+
+    monkeypatch.delenv("COPIEUR_WALLETS")
+    bot.p.e["selection"]["date"] -= (c.JOURS_SELECTION + 1) * 86400
+    tours(2)
+    assert bot.traders == set() and bot.messages[-1].startswith(c.AUCUN)
+    assert "Prochaine vérification le " in bot.messages[-1]
+
+    # une erreur imprévue ne doit ni boucler, ni remplir Telegram, ni épuiser le quota
+    bot.p.e["selection"]["date"] -= (c.JOURS_SELECTION + 1) * 86400
+    avant = len(bot.messages)
+    pauses.clear()
+    tours(2)
+    assert not reponses and pauses == [21600, 21600]
+    assert sum("impossible" in m for m in bot.messages[avant:]) == 1
+
+
+def test_verifier(marche, monkeypatch, capsys):
+    """Le résultat part sur Telegram même quand une clé est mauvaise : sans terminal, c'est le seul moyen."""
+    envoyes = []
+    monkeypatch.setattr(c, "tracker", lambda chemin: {"credits": 1234})
+    monkeypatch.setattr(c, "coter", lambda *a: 5)
+    monkeypatch.setattr(c, "rpc", lambda m: 5)
+    monkeypatch.setattr(c.radar, "envoyer", envoyes.append)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456789:" + "A" * 35)
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "5550001")
+    assert c.verifier() is True and "1 234 requêtes restantes" in envoyes[0]
+    monkeypatch.setenv("SOLANATRACKER_API_KEY", "")
+    assert c.verifier() is False and "❌ Solana Tracker" in envoyes[1] and "vide" in envoyes[1]
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    with pytest.raises(c.radar.ErreurTelegram):
+        c.verifier()
+    assert len(envoyes) == 2 and "AAAA" not in capsys.readouterr().out
 
 
 def test_ecoute_websocket(bot, monkeypatch):

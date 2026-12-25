@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Copieur de meme coins Solana, en argent FICTIF.
 
-1. Cherche les meilleurs traders (classement PnL de Solana Tracker).
+1. Cherche des traders gagnants, puis rejoue leurs vrais trades avec notre retard et nos
+   frais : seuls ceux dont la COPIE aurait rapporté sont suivis (souvent, aucun).
 2. Écoute leurs wallets en direct (websocket Solana).
 3. Copie leurs achats et leurs ventes au prix réel du moment (cotation Jupiter).
 
 Aucune clé privée n'est demandée et aucune transaction n'est envoyée.
 
-Usage : python3 copieur.py [marche | traders | bilan | test]
+Usage : python3 copieur.py [marche | traders [wallet…] | bilan | test]
 """
 import asyncio
+import bisect
 import html
 import json
 import math
 import os
+import random
 import re
+import statistics
 import sys
 import time
 import traceback
@@ -28,12 +32,14 @@ from pathlib import Path
 import radar  # envoi Telegram
 
 DOSSIER = Path(__file__).parent
-ETAT = DOSSIER / "etat" / "copieur.json"
+# STATE_DIRECTORY : dossier donné par systemd quand le bot tourne sur un serveur.
+ETAT = Path(os.environ.get("STATE_DIRECTORY") or DOSSIER / "etat") / "copieur.json"
 SOL = "So11111111111111111111111111111111111111112"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
 STABLES = {USDC, USDT}
 LAMPORTS = 1_000_000_000
+WALLET = r"[1-9A-HJ-NP-Za-km-z]{32,44}"
 
 
 def charger_reglages(fichier=DOSSIER / "copieur.env"):
@@ -80,6 +86,17 @@ ESSAIS_SANS_ROUTE = 40   # revente impossible autant de fois de suite : perte to
 ESSAI_TRADER = 10        # après ce nombre de copies, un trader perdant est écarté
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
 CONNEXION_STABLE = 5     # secondes avant de considérer que l'écoute est bien en place
+
+# Choix des traders. Le forfait gratuit de Solana Tracker donne 2 500 requêtes par mois ;
+# on garde donc de la marge.
+JOURS_SELECTION = 10     # environ 500 requêtes à chaque fois
+PAGES_CLASSEMENT = 10    # de 100 wallets
+RETARD_COPIE = 4         # secondes : retard moyen mesuré avec le serveur Solana public
+COUT_ORDRE = 0.02        # frais du pool (environ 1 %) et glissement
+ESSAI_COURT, ESSAI_LONG = 8, 24  # trades rejoués pour un premier avis, puis pour décider
+COPIES_MIN = 12          # en dessous, le deuxième essai ne prouve rien
+FENETRE_FINE = 1800      # secondes suivies au prix de chaque seconde, puis de chaque minute
+EFFONDRES_MAX = 0.3      # part des tokens tombés à zéro au-delà de laquelle on fuit
 
 RPC_URL = os.environ.get("SOLANA_RPC_URL", "").strip() or "https://api.mainnet-beta.solana.com"
 WS_URL = os.environ.get("SOLANA_WS_URL", "").strip() or RPC_URL.replace("http", "ws", 1)
@@ -178,53 +195,219 @@ def solde_token(wallet, mint):
 
 # ---------------------------------------------------------------- meilleurs traders
 
-def noter_trader(t, maintenant):
-    """Note d'un trader du classement, ou None s'il ne faut pas le copier."""
-    periode, tokens, nb = t.get("period") or {}, t.get("tokens") or {}, t.get("counts") or {}
-    gain, investi = periode.get("realized") or 0, t.get("invested") or 0
-    clos, jours = tokens.get("closed") or 0, periode.get("tradingDays") or 0
-    if gain <= 0 or investi <= 0 or clos < 20 or jours < 7:
-        return None  # trop peu de trades : peut-être juste de la chance
-    if (nb.get("trades") or 0) / jours > 150:
-        return None  # robot trop rapide pour être copié
-    if ((periode.get("days") or {}).get("maxSinglePnl") or 0) > 0.5 * gain:
-        return None  # plus de la moitié du gain vient d'une seule journée
-    dernier = (t.get("timing") or {}).get("lastTrade") or 0
-    if maintenant - dernier / 1000 > 3 * 86400:
-        return None  # plus actif
-    identite = t.get("identity") or {}
-    if {identite.get("type"), *(identite.get("tags") or [])} & {
-            "bot", "exchange", "pool", "developer", "hacker"}:
-        return None
-    # Réussite ramenée vers 50 % quand il y a peu de tokens clos.
-    reussite = ((tokens.get("profitable") or 0) + 10) / (clos + 20)
-    if reussite < 0.45:
-        return None
-    return reussite * min(gain / investi, 2) * math.log10(1 + gain)
-
-
 def cle_classement():
     return os.environ.get("SOLANATRACKER_API_KEY", "").strip()
 
 
 def wallets_manuels():
-    return set(re.findall(r"[1-9A-HJ-NP-Za-km-z]{32,44}", os.environ.get("COPIEUR_WALLETS", "")))
+    return set(re.findall(WALLET, os.environ.get("COPIEUR_WALLETS", "")))
 
 
-def trouver_traders(ecartes=()):
+def tracker(chemin, **params):
+    time.sleep(0.35)  # trois requêtes par seconde au plus
+    params = "?" + urllib.parse.urlencode(params) if params else ""
+    return http_json(f"https://data.solanatracker.io{chemin}{params}", {"x-api-key": cle_classement()})
+
+
+def rythme_humain(t, maintenant):
+    """Écarte du classement les robots et les gains invraisemblables, impossibles à copier."""
+    periode, tokens, nb = t.get("period") or {}, t.get("tokens") or {}, t.get("counts") or {}
+    jours = periode.get("days") or {}
+    gain, clos = periode.get("realized") or 0, tokens.get("closed") or 0
+    identite = t.get("identity") or {}
+    dernier = ((t.get("timing") or {}).get("lastTrade") or 0) / 1000
+    return (gain > 0 and clos > 0
+            and (nb.get("trades") or 0) <= 60 * (periode.get("tradingDays") or 0)
+            and (nb.get("sells") or 0) <= 6 * (nb.get("buys") or 0)  # sinon : tokens reçus, pas achetés
+            and (jours.get("losing") or 0) > 0
+            and 0.3 <= (tokens.get("profitable") or 0) / clos <= 0.88
+            and (jours.get("maxSinglePnl") or 0) <= 0.5 * gain
+            and maintenant - dernier < 4 * 86400
+            and not {identite.get("type"), *(identite.get("tags") or [])} & {
+                "bot", "exchange", "pool", "developer", "hacker"})
+
+
+def candidats(maintenant):
+    """{wallet: nom} : les traders connus qui gagnent, puis ceux du classement au rythme humain."""
+    def nom(t):
+        return (t.get("identity") or {}).get("name") or court(t["wallet"])
+
+    trouves = {}
+    for t in tracker("/v2/pnl/leaderboard/kols/period", period="30d", limit=100).get("traders") or []:
+        p = t["period"]
+        if p["tradingDays"] >= 7 and p["realized"] >= max(5000, 0.025 * (p.get("volume") or 0)):
+            trouves[t["wallet"]] = nom(t)
+    suite = {}
+    for _ in range(PAGES_CLASSEMENT):
+        r = tracker("/v2/pnl/leaderboard/top", days=30, sort="realized", direction="desc", limit=100,
+                    excludeArbitrage="true", minTrades=20, minDays=6, minClosedTokens=12, minRoi=15,
+                    maxSingleTokenPct=50, **suite)
+        for t in r.get("traders") or []:
+            if rythme_humain(t, maintenant):
+                trouves.setdefault(t["wallet"], nom(t))
+        suite = {"cursor": (r.get("pagination") or {}).get("nextCursor")}
+        if not suite["cursor"]:
+            break
+    return trouves
+
+
+def lire_positions(trades):
+    """Regroupe les trades d'un wallet par token : premier achat, ventes, et fin (None si gardé)."""
+    monnaies, ouvertes, finies = {SOL, *STABLES}, {}, []
+    for x in sorted(trades, key=lambda x: x["time"]):
+        achat = x["from"]["address"] in monnaies
+        if achat == (x["to"]["address"] in monnaies):
+            continue  # échange entre deux tokens, ou entre deux monnaies
+        token, dollars = x["to" if achat else "from"], (x.get("volume") or {}).get("usd") or 0
+        mint, quantite, heure = token["address"], token.get("amount") or 0, x["time"] / 1000
+        if quantite <= 0 or dollars <= 0:
+            continue
+        p = ouvertes.get(mint)
+        if achat:
+            if not p:
+                p = ouvertes[mint] = {
+                    "mint": mint, "debut": heure, "prix": dollars / quantite, "ventes": [], "fin": None,
+                    "capitalisation": token.get("marketCap") or 0, "garde": 0, "achete": 0}
+            p["garde"] += quantite
+            p["achete"] += quantite
+        elif p:
+            p["ventes"].append((heure, min(1.0, quantite / p["garde"]), dollars / quantite))
+            p["garde"] -= quantite
+            if p["garde"] <= 0.03 * p["achete"]:
+                p["fin"] = heure
+                finies.append(ouvertes.pop(mint))
+    return finies + list(ouvertes.values())
+
+
+def lire_prix(p):
+    """[(heure, prix en dollars)] depuis l'achat du trader jusqu'à ce que la copie soit revendue."""
+    def bougies(pas, debut, fin):
+        r = tracker(f"/chart/{p['mint']}", type=pas, time_from=int(debut), time_to=int(fin),
+                    removeOutliers="false").get("oclhv") or []
+        fermeture = 59 if pas == "1m" else 0
+        return [(b["time"] + fermeture, b["close"]) for b in r
+                if p["prix"] / 60 < (b.get("close") or 0) < p["prix"] * 60]  # prix aberrant : ignoré
+
+    fin = min(p["fin"] or math.inf, p["debut"] + DUREE_MAX_H * 3600) + 30
+    fine = p["debut"] + FENETRE_FINE
+    prix = bougies("1s", p["debut"], min(fin, fine))
+    if fin > fine:
+        prix += bougies("1m", fine, fin)
+    # Sans aucun échange dans les secondes qui suivent, le prix est encore celui du trader.
+    return [(int(p["debut"]), p["prix"])] + prix if prix else []
+
+
+def rejouer(p, prix):
+    """Gain d'une copie de cette position (0.1 = +10 %), ou None si le bot aurait refusé."""
+    if not prix:
+        return None  # token introuvable : rien à mesurer
+    heures = [h for h, _ in prix]
+    depart = p["debut"] + RETARD_COPIE
+
+    def cours(heure):
+        return prix[bisect.bisect_right(heures, heure) - 1][1]
+
+    achat = cours(depart) * (1 + COUT_ORDRE)
+    if achat / p["prix"] - 1 > HAUSSE_MAX:
+        return None
+    garde, recu, ordres, reste, objectif = 1.0, 0.0, 1, 1.0, False
+
+    def vendre(part, a):
+        nonlocal garde, recu, ordres
+        part = 1 if garde * (1 - part) < RESTE_MIN else part
+        recu += garde * part * a * (1 - COUT_ORDRE) / achat
+        garde *= 1 - part
+        ordres += 1
+
+    fin = min(heures[-1], depart + DUREE_MAX_H * 3600)
+    controles = [(depart + s, 0) for s in range(10, max(int(fin - depart), 10), 10)]
+    ventes = [(h + RETARD_COPIE, part) for h, part, _ in p["ventes"] if h + RETARD_COPIE <= fin]
+    for heure, part in sorted(controles + ventes):
+        if garde <= 0:
+            break
+        if part:
+            reste *= 1 - part
+            if 1 - reste >= VENTE_MIN:
+                vendre(1 - reste, cours(heure))
+                reste = 1.0
+            continue
+        evolution = cours(heure) * (1 - COUT_ORDRE) / achat - 1
+        if evolution <= -STOP:
+            vendre(1, cours(heure))
+        elif evolution >= OBJECTIF and not objectif:
+            vendre(0.5, cours(heure))
+            objectif = True
+    if garde > 0:
+        vendre(1, cours(fin))
+    return recu - 1 - ordres * FRAIS_ORDRE / MISE
+
+
+def tokens_effondres(liste):
+    """Part des derniers tokens de ce trader qui ne valent plus rien : signe d'arnaques à la chaîne."""
+    connus = []
+    for mint in list({p["mint"]: 0 for p in sorted(liste, key=lambda p: -p["debut"])})[:10]:
+        try:
+            connus.append(infos_token(mint).get("liquidity") or 0)
+        except ErreurApi:
+            pass  # service saturé : ce token ne prouve rien
+    if len(connus) < 5:
+        raise ErreurApi("Jupiter ne répond pas sur ses tokens")
+    return sum(liquidite < 1000 for liquidite in connus) / len(connus)
+
+
+def juger(wallet, maintenant):
+    """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication)."""
+    trades = tracker(f"/wallet/{wallet}/trades").get("trades") or []
+    # Même filtre que pour nos achats : sur ces tokens, la liquidité en dollars vaut
+    # environ 59 fois la racine de la capitalisation.
+    assez_gros = (LIQUIDITE_MIN / 59) ** 2
+    liste = [p for p in lire_positions(trades) if p["capitalisation"] >= assez_gros
+             and (p["fin"] or maintenant - p["debut"] > DUREE_MAX_H * 3600)]
+    if len(liste) < ESSAI_COURT + COPIES_MIN:
+        return False, f"trop peu de trades sur des tokens assez gros ({len(liste)})"
+    random.shuffle(liste)
+
+    def essai(positions):
+        return [g for p in positions if (g := rejouer(p, lire_prix(p))) is not None]
+
+    premiers = essai(liste[:ESSAI_COURT])
+    if len(premiers) < ESSAI_COURT / 2:
+        return False, "le prix monte trop vite après lui"
+    if statistics.mean(premiers) <= 0:
+        return False, f"{statistics.mean(premiers):+.0%} par copie ({len(premiers)} copies)"
+    if tokens_effondres(liste) > EFFONDRES_MAX:
+        return False, "ses tokens tombent à zéro juste après : arnaques probables"
+    # Deuxième essai sur d'autres trades : le premier a pu réussir par chance.
+    copies = essai(liste[ESSAI_COURT:ESSAI_COURT + ESSAI_LONG])
+    if len(copies) < COPIES_MIN:
+        return False, "le prix monte trop vite après lui"
+    moyenne = statistics.mean(copies)
+    marge = 1.64 * statistics.stdev(copies) / math.sqrt(len(copies))
+    texte = f"{moyenne:+.0%} par copie, à {marge:.0%} près ({len(copies)} copies)"
+    return moyenne > marge, texte
+
+
+def trouver_traders(ecartes=(), wallets=()):
+    """Les traders à suivre : [{"wallet", "nom", "resultat"}]. Affiche chaque verdict."""
     if not cle_classement():
         raise ErreurApi("Il manque la clé SOLANATRACKER_API_KEY.")
-    r = http_json("https://data.solanatracker.io/v2/pnl/leaderboard/top?" + urllib.parse.urlencode({
-        "days": 30, "sort": "realized", "direction": "desc", "limit": 100,
-        "excludeArbitrage": "true", "minTrades": 40, "minDays": 7, "minClosedTokens": 20,
-        "maxSingleTokenPct": 40}), {"x-api-key": cle_classement()})
-    notes = []
-    for t in r.get("traders") or []:
-        note = noter_trader(t, time.time())
-        if note is not None and t["wallet"] not in ecartes:
-            notes.append((note, t))
-    notes.sort(key=lambda x: -x[0])
-    return [t for _, t in notes[:NB_TRADERS]]
+    maintenant = time.time()
+    a_juger = {w: court(w) for w in wallets} or candidats(maintenant)
+    bons, pannes = [], 0
+    for wallet, nom in a_juger.items():
+        if wallet in ecartes:
+            continue
+        try:
+            bon, resultat = juger(wallet, maintenant)
+        except Exception as e:  # des données inattendues sur un wallet ne bloquent pas les autres
+            raison = e if isinstance(e, ErreurApi) else repr(e)
+            bon, resultat, pannes = False, f"non vérifié ({raison})", pannes + 1
+        print(f"{'✅' if bon else '❌'} {nom} : {resultat}", flush=True)
+        if bon:
+            bons.append({"wallet": wallet, "nom": nom, "resultat": resultat})
+    if pannes > len(a_juger) / 2:
+        raise ErreurApi("Solana Tracker ne répond plus : quota du mois épuisé, ou panne.")
+    return bons[:NB_TRADERS]
 
 
 # ---------------------------------------------------------------- lecture d'une transaction
@@ -610,27 +793,36 @@ class Copieur:
             await asyncio.sleep(10)
 
     async def boucle_traders(self):
-        manuels, panne = wallets_manuels(), ""
+        """Choisit les traders tous les dix jours. Le choix est gardé si le bot redémarre."""
+        manuels, panne, annonce = wallets_manuels(), "", None
         while True:
-            liste = []
-            if cle_classement():
+            pause, choix = 3600, self.p.e.get("selection") or {"date": 0, "traders": []}
+            if cle_classement() and time.time() - choix["date"] > JOURS_SELECTION * 86400:
+                if not panne:
+                    await self.dire("🔎 Je vérifie les traders, réponse dans une dizaine de minutes.")
                 try:
                     liste = await asyncio.to_thread(trouver_traders, self.p.ecartes())
-                except ErreurApi as e:
-                    if str(e) != panne:  # une seule alerte par panne
-                        panne = str(e)
-                        await self.dire(f"⚠️ Classement des traders indisponible : {radar.esc(panne)}")
-                    self.traders = self.traders or manuels
-                    await asyncio.sleep(300)
-                    continue
-            nouveaux = {t["wallet"] for t in liste} | manuels
-            if nouveaux != self.traders:
-                self.traders = nouveaux
-                lignes = [ligne_trader(t) for t in liste[:20]]
-                lignes += [f"• <code>{w}</code> (ajouté par vous)" for w in sorted(manuels)[:20]]
-                await self.dire("🔎 <b>Traders suivis</b>\n" + (
-                    "\n".join(lignes) or "Aucun ne passe les filtres pour le moment."))
-            await asyncio.sleep(6 * 3600)
+                    choix = self.p.e["selection"] = {"date": time.time(), "traders": liste}
+                    self.p.sauver()
+                    panne = ""
+                except Exception as e:
+                    pause = 6 * 3600  # chaque essai coûte des requêtes : on n'insiste pas
+                    raison = str(e) if isinstance(e, ErreurApi) else repr(e)
+                    if raison != panne:  # une seule alerte par panne
+                        panne = raison
+                        await self.dire(f"⚠️ Choix des traders impossible : {radar.esc(panne)}")
+            ecartes = self.p.ecartes()
+            suivis = [t for t in choix["traders"] if t["wallet"] not in ecartes]
+            self.traders = {t["wallet"] for t in suivis} | manuels
+            etat = choix["date"], self.traders
+            if etat != annonce and (choix["date"] or manuels):
+                annonce = etat
+                lignes = [ligne_trader(t) for t in suivis]
+                lignes += [f"• <code>{w}</code> (ajouté par vous, non vérifié)" for w in sorted(manuels)[:20]]
+                prochain = time.strftime("%d/%m", time.gmtime(choix["date"] + JOURS_SELECTION * 86400))
+                await self.dire("🔎 <b>Traders suivis</b>\n" + "\n".join(lignes) if lignes
+                                else f"{AUCUN} Prochaine vérification le {prochain}.")
+            await asyncio.sleep(pause)
 
     async def boucle_ecoute(self):
         import websockets
@@ -705,23 +897,54 @@ def touche_un_token(logs):
     return any("Tokenkeg" in l or "TokenzQd" in l or "truncated" in l for l in logs)
 
 
+AUCUN = ("🔎 Aucun trader copiable en ce moment : parmi ceux que j'ai vérifiés, aucun ne passe "
+         "le test. Je n'achète rien.")
+
+
 def ligne_trader(t):
-    clos = t["tokens"]["closed"]
-    return (f"• <code>{t['wallet']}</code>\n   +{milliers(t['period']['realized'])} $ en 30 jours, "
-            f"{t['tokens']['profitable'] / clos:.0%} de réussite sur {clos} tokens")
+    return f"• {radar.esc(t['nom'])} : {t['resultat']}\n   <code>{t['wallet']}</code>"
+
+
+def verifier():
+    """Essaie chaque service et donne le résultat sur Telegram. Vrai si tout marche."""
+    lignes = []
+
+    def essai(nom, action):
+        try:
+            lignes.append(f"✅ {nom}{action()}")
+        except (ErreurApi, KeyError, TypeError) as e:
+            lignes.append(f"❌ {nom} : {radar.esc(str(e))}")
+
+    def quota():
+        if not cle_classement():
+            raise ErreurApi("la clé SOLANATRACKER_API_KEY est vide")
+        return f" : {milliers(tracker('/credits')['credits'])} requêtes restantes ce mois-ci"
+
+    essai("Solana Tracker (choix des traders)", quota)
+    essai("Jupiter (prix)", lambda: "" if coter(SOL, USDC, LAMPORTS) else " : prix nul")
+    essai("Solana (trades en direct)", lambda: "" if rpc("getSlot") else " : réponse vide")
+    texte = "🔧 <b>Vérification du copieur</b> (argent fictif)\n" + "\n".join(lignes)
+    print(sans_balises(texte), flush=True)
+    if radar.probleme_secrets():
+        raise radar.ErreurTelegram(radar.probleme_secrets())
+    radar.envoyer(texte)
+    print("✅ Telegram")
+    return not any(l.startswith("❌") for l in lignes)
 
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "marche"
     try:
         if mode == "traders":
-            liste = trouver_traders()
-            print("\n".join(sans_balises(ligne_trader(t)) for t in liste)
-                  or "Aucun trader ne passe les filtres pour le moment.")
+            wallets = [w for w in sys.argv[2:] if re.fullmatch(WALLET, w)]
+            if len(wallets) < len(sys.argv) - 2:
+                sys.exit("Ce n'est pas une adresse de wallet Solana.")
+            liste = trouver_traders(wallets=wallets)
+            print("\n" + sans_balises("\n".join(map(ligne_trader, liste)) or AUCUN))
         elif mode == "bilan":
             print(sans_balises(Portefeuille().bilan()))
         elif mode == "test":
-            radar.envoyer("✅ Le copieur peut vous écrire. Argent fictif seulement.")
+            sys.exit(0 if verifier() else 1)
         elif mode == "marche":
             if not cle_classement() and not wallets_manuels():
                 sys.exit("Il manque la clé SOLANATRACKER_API_KEY pour trouver les traders "
