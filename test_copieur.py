@@ -286,6 +286,8 @@ def bot(tmp_path, monkeypatch):
 
     async def dire(t):
         b.messages.append(t)
+        return b.telegram_marche
+    b.telegram_marche = True
     monkeypatch.setattr(c, "coter", coter)
     monkeypatch.setattr(c, "infos_token", lambda m: BON)
     monkeypatch.setattr(c, "solde_token", lambda w, m: b.solde_trader)
@@ -466,6 +468,12 @@ def test_boucle_traders(bot, monkeypatch):
             asyncio.run(bot.boucle_traders())
     monkeypatch.setattr(c, "trouver_traders", trouver_traders)
     bot.traders = set()
+    bot.telegram_marche = False  # token mal recopié : ne pas dépenser le quota du mois pour rien
+    tours(2)
+    assert bot.traders == set() and len(reponses) == 6 and pauses == [300, 300]
+    bot.telegram_marche = True
+    bot.messages.clear()
+    pauses.clear()
     tours(5)
     assert bot.traders == {W} and len(reponses) == 3 and pauses[:4] == [21600, 21600, 3600, 3600]
     assert len(bot.messages) == 3 and "Je vérifie" in bot.messages[0]
@@ -492,6 +500,28 @@ def test_boucle_traders(bot, monkeypatch):
     tours(2)
     assert not reponses and pauses == [21600, 21600]
     assert sum("impossible" in m for m in bot.messages[avant:]) == 1
+
+
+def test_dire(tmp_path, monkeypatch, capsys):
+    """Le bot doit savoir si son message est arrivé, sans jamais écrire le token dans le journal."""
+    envoyes, b = [], c.Copieur(c.Portefeuille(tmp_path / "etat" / "copieur.json"))
+    monkeypatch.setattr(c.radar, "envoyer", envoyes.append)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    assert asyncio.run(b.dire("un")) is True and not envoyes  # sans Telegram : journal seulement
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "colle-ton-token-ici")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "5550001")
+    assert asyncio.run(b.dire("deux")) is False and not envoyes
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456789:" + "A" * 35)
+    assert asyncio.run(b.dire("<b>trois</b>")) is True and envoyes == ["<b>trois</b>"]
+
+    def refuse(texte):
+        raise c.radar.ErreurTelegram("Telegram ne reconnaît pas ce token (code 401).")
+    monkeypatch.setattr(c.radar, "envoyer", refuse)
+    assert asyncio.run(b.dire("quatre")) is False
+    journal = capsys.readouterr().out
+    assert all(m in journal for m in ("un", "deux", "trois", "quatre", "ne ressemble pas", "code 401"))
+    assert "AAAA" not in journal
 
 
 def test_verifier(marche, monkeypatch, capsys):

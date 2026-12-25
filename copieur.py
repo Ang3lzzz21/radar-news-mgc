@@ -613,12 +613,18 @@ class Copieur:
             print(f"Erreur : {t.exception()!r}", flush=True)
 
     async def dire(self, texte):
+        """Écrit dans le journal et sur Telegram. Faux si Telegram est réglé mais n'a rien reçu."""
         print(sans_balises(texte), flush=True)
-        if all(radar.secrets_telegram()):
-            try:
-                await asyncio.to_thread(radar.envoyer, texte)
-            except (radar.ErreurTelegram, OSError) as e:
-                print(f"Telegram : {e}", flush=True)
+        if not (os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_CHAT_ID")):
+            return True  # Telegram est facultatif sur un ordinateur
+        try:
+            if radar.probleme_secrets():
+                raise radar.ErreurTelegram(radar.probleme_secrets())
+            await asyncio.to_thread(radar.envoyer, texte)
+            return True
+        except (radar.ErreurTelegram, OSError) as e:
+            print(f"Telegram : {e}", flush=True)
+            return False
 
     def wallets(self):
         """Les meilleurs traders, plus ceux dont on tient encore une position."""
@@ -797,9 +803,11 @@ class Copieur:
         manuels, panne, annonce = wallets_manuels(), "", None
         while True:
             pause, choix = 3600, self.p.e.get("selection") or {"date": 0, "traders": []}
-            if cle_classement() and time.time() - choix["date"] > JOURS_SELECTION * 86400:
-                if not panne:
-                    await self.dire("🔎 Je vérifie les traders, réponse dans une dizaine de minutes.")
+            a_choisir = cle_classement() and time.time() - choix["date"] > JOURS_SELECTION * 86400
+            if a_choisir and not panne and not await self.dire(
+                    "🔎 Je vérifie les traders, réponse dans une dizaine de minutes."):
+                a_choisir, pause = False, 300  # personne ne lirait la réponse : on garde le quota
+            if a_choisir:
                 try:
                     liste = await asyncio.to_thread(trouver_traders, self.p.ecartes())
                     choix = self.p.e["selection"] = {"date": time.time(), "traders": liste}
