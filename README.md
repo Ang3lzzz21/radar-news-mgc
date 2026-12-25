@@ -111,3 +111,28 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 - Le scanner télécharge 10 ans de cours à chaque passage : comptez environ une minute par passage.
 - Le fichier `etat/canal.json` garde la liste des alertes déjà envoyées. Le scanner le met à jour lui-même.
 - Ce scanner ne donne aucun conseil d'investissement.
+
+## Copieur de meme coins (argent fictif)
+
+`copieur.py` cherche les meilleurs traders de meme coins sur Solana, écoute leurs wallets en direct et copie leurs achats et leurs ventes **en argent fictif**, au prix réel du moment. Il n'envoie aucune transaction et ne demande **aucune clé privée**.
+
+- **Choix des traders** : classement des 30 derniers jours, renouvelé toutes les 6 heures. Sont écartés les robots trop rapides, les wallets inactifs, ceux qui ont peu de trades et ceux dont le gain vient d'une seule journée. Un trader dont 10 copies ne rapportent rien est écarté aussi.
+- **Avant chaque achat** : liquidité d'au moins 30 000 $, création de tokens et gel désactivés, pas de rug signalé, 40 % au plus chez les 10 premiers wallets, revente possible.
+- **Vente** : quand le trader vend, à -30 %, la moitié à +100 %, ou après 24 heures. Les seuils sont vérifiés toutes les 10 secondes environ : une chute brutale peut coûter bien plus que 30 %.
+
+**Il doit tourner en continu** sur un ordinateur ou un serveur allumé : GitHub Actions est trop lent.
+
+```
+pip install -r requirements-copieur.txt
+export SOLANATRACKER_API_KEY=...   # obligatoire (solanatracker.io)
+export JUPITER_API_KEY=...         # conseillé (portal.jup.ag)
+export SOLANA_RPC_URL=https://...  # conseillé : le serveur public de Solana est limité
+export TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=...
+python3 copieur.py traders   # montre les traders choisis
+python3 copieur.py           # lance le copieur
+python3 copieur.py bilan     # gains, pertes et résultat par trader
+```
+
+Réglages, en variables d'environnement : `COPIEUR_CAPITAL` (10 SOL), `COPIEUR_MISE` (0.1), `COPIEUR_POSITIONS_MAX` (10), `COPIEUR_PERTE_JOUR_MAX` (0.5 SOL), `COPIEUR_NB_TRADERS` (10), `COPIEUR_STOP` (0.30), `COPIEUR_OBJECTIF` (1.0), `COPIEUR_LIQUIDITE_MIN`, `COPIEUR_TOP10_MAX`, `COPIEUR_DUREE_MAX_H`, `COPIEUR_RETARD_MAX`.
+
+Un bon résultat fictif ne garantit rien en réel.
