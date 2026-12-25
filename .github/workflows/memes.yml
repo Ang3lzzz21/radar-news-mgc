@@ -1,0 +1,54 @@
+name: Radar meme coins
+
+on:
+  schedule:
+    # Toutes les 15 minutes, jour et nuit, week-ends compris (GitHub peut prendre du retard).
+    - cron: "9,24,39,54 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal ; test = message d'essai sur Telegram ; diagnostic = détail, rien n'est envoyé"
+        type: choice
+        options: [normal, test, diagnostic]
+        default: normal
+
+permissions:
+  contents: write
+
+concurrency:
+  group: memes
+  cancel-in-progress: false
+
+jobs:
+  memes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Chercher les mouvements forts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MEMES_SEUIL_1H: ${{ vars.MEMES_SEUIL_1H }}
+          MEMES_SEUIL_24H: ${{ vars.MEMES_SEUIL_24H }}
+          MEMES_VOLUME_MIN: ${{ vars.MEMES_VOLUME_MIN }}
+          MODE: ${{ inputs.mode || 'normal' }}
+        run: python3 memes.py
+
+      - name: Mémoriser les alertes envoyées
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$(git status --porcelain -- etat)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add etat
+            git commit -q -m "Meme coins : alertes envoyées"
+            remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            for essai in 1 2 3; do
+              git pull -q --rebase "$remote" "$GITHUB_REF_NAME" && git push -q "$remote" "HEAD:$GITHUB_REF_NAME" && break
+              sleep $((essai * 10))
+            done
+          fi

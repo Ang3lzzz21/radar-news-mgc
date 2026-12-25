@@ -111,3 +111,22 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 - Le scanner télécharge 10 ans de cours à chaque passage : comptez environ une minute par passage.
 - Le fichier `etat/canal.json` garde la liste des alertes déjà envoyées. Le scanner le met à jour lui-même.
 - Ce scanner ne donne aucun conseil d'investissement.
+
+## Radar meme coins
+
+`memes.py` surveille les 250 plus gros meme coins (DOGE, SHIB, PEPE, WIF, BONK…) toutes les 15 minutes, jour et nuit, week-ends compris. Il vous écrit sur Telegram, avec les mêmes secrets que le radar, quand l'un d'eux bouge fortement :
+
+- 🚀 hausse d'au moins **15 % en 1 heure** ou **40 % en 24 heures** ;
+- 🔻 chute équivalente, celle qui efface une telle hausse : environ **−13 % en 1 heure** ou **−29 % en 24 heures**.
+
+Les coins qui s'échangent pour moins de 2 millions de dollars par jour sont ignorés : difficiles à revendre, et faciles à manipuler. Une même alerte n'est pas répétée pendant 12 heures, sauf si le mouvement a doublé.
+
+**Tester :** onglet Actions, puis **Radar meme coins**, puis **Run workflow**, et choisissez `test` (message sur Telegram) ou `diagnostic` (détail dans le journal, rien n'est envoyé).
+
+| Variable | Par défaut | Effet |
+| --- | --- | --- |
+| `MEMES_SEUIL_1H` | `15` | Mouvement en 1 heure qui déclenche une alerte, en %. `0` l'arrête. |
+| `MEMES_SEUIL_24H` | `40` | Mouvement en 24 heures, en %. `0` l'arrête. |
+| `MEMES_VOLUME_MIN` | `2` | Volume minimum sur 24 heures, en millions de dollars. |
+
+**Limites :** les cours viennent de l'API publique de **CoinGecko**, qui peut refuser un passage quand elle est trop sollicitée ; le suivant réessaie. Les coins tout juste lancés n'y sont pas. Une forte hausse arrive souvent après le gros du mouvement : une alerte n'est pas un signal d'achat, et un meme coin peut perdre presque toute sa valeur en quelques heures.
