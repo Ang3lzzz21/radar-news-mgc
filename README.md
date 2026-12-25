@@ -130,7 +130,8 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 - **Pourquoi** : d'autres robots achètent dans les mêmes secondes. On achète plus cher que le trader et on revend moins cher que lui. Même sans aucun frais, la copie à 4 secondes perd 7 %. Dans plus de la moitié des cas, le prix a déjà trop monté et le bot refuse d'acheter.
 - **Les traders plus lents** ne font pas mieux. Copier tous les ordres de 20 d'entre eux aurait rapporté 6 % par token sur les 30 jours qui les ont fait entrer au classement, mais perdu 8 % juste avant : leur bon mois tenait surtout à la chance.
 - **Un seul trader** restait rentable à copier. Mais ses 24 derniers gros tokens sont tous tombés à zéro, le plus souvent moins de cinq minutes après sa vente. Au moindre retard, on perd tout : le bot écarte ce genre de trader.
-- **La sélection du bot**, lancée ce jour-là sur 78 traders, n'en a retenu **aucun**.
+- **La sélection du bot**, lancée ce jour-là sur 78 traders, n'en a retenu **aucun**. Elle part des plus gros gains (plus de 20 000 $ en 30 jours) et des traders connus : elle ne voit pas les autres.
+- **Des traders moins connus** : environ 6 000 wallets ont gagné au moins 15 % en 30 jours avec assez de trades, dont environ 700 au rythme humain. Sur 58 de ces derniers tirés au hasard, la moyenne ne gagnait **rien** avant ce bon mois. Six étaient bons avant et pendant. Parmi les cinq meilleurs, la copie d'un seul reste gagnante : +5 % sur 54 trades à 4 secondes, sans la limite de hausse. Ce n'est **pas prouvé** (entre -8 % et +19 %), et il achète de tout petits tokens que le bot refuse.
 
 ### Fonctionnement
 
