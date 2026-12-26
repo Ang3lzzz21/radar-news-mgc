@@ -8,6 +8,7 @@ import pytest
 import chercheur as h
 import copieur as c
 from test_copieur import USDC, WSOL
+from test_copieur import tx as simple
 
 JOUR = 86400
 BON, NUL, ECHANGE = "B" * 44, "N" * 44, "E" * 44  # deux wallets, et un compte d'échange
@@ -29,6 +30,7 @@ class Chaine:
         self.petits = 0                                 # un coin sur tant est acheté à sa naissance, sur pump.fun
         self.voisins = {}                               # {coin: (trades avant l'achat d'un trader suivi, trades après)}
         self.envois = []                                # transactions du compte d'échange ECHANGE
+        self.perdues = []                               # celles que le prochain serveur interrogé ne trouvera pas
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -130,7 +132,9 @@ class Chaine:
                 raise c.ErreurApi(panne)
         if methode == "getTransaction":
             self.lus.append(sujet)
-            return self.txs.get(sujet)
+            if sujet in self.perdues:
+                return self.perdues.remove(sujet)
+            return simple(avant=5, apres=5) if sujet.startswith(("bruit", "virement")) else self.txs.get(sujet)
         if methode == "getBlock":
             if sujet % 2:
                 raise c.ErreurApi(f"Solana getBlock : Slot {sujet} was skipped, or missing")
@@ -536,6 +540,15 @@ def test_doubles(x):
     assert autour(J=[60, 40, 90, 70, 80], A=[61, 40, 95, 70, 79]) == "JA"
     x.e["vus"][autre[:12]] = time.time() / JOUR         # A est étudié : son jumeau n'apporterait rien de plus
     assert autour(J=[60, 40, 90, 70, 80], A=[61, 40, 95, 70, 79]) == "" and jumeau not in x.e["vus"]
+
+
+def test_transaction_perdue(chaine, x):
+    """Un serveur de Solana ne trouve pas une transaction qu'un autre vient de lister : on redemande."""
+    chaine.perdues = ["B achat 3", "B vente 5", "B vente 5"]
+    assert x.etudier(BON)[1] == "+88% par copie, à 0% près (40 coins)"
+    assert len(chaine.lus) == 83 and chaine.perdues == []
+    chaine.perdues = ["B achat 3"] * 9                  # vraiment introuvable : tant pis pour elle
+    assert x.etudier(BON)[1] == "+88% par copie, à 0% près (39 coins)" and len(chaine.perdues) == 9 - h.ESSAIS_LECTURE
 
 
 def test_change_de_wallet(chaine, x, capsys):

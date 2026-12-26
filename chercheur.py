@@ -30,6 +30,7 @@ DEJA_LUS = CANDIDATS.with_name("deja_lus.txt")  # la date des études, puis les 
 PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
 DEBORDE = 10, 20, 40     # secondes d'attente quand Solana en demande : insister gênerait la copie, qui se sert aussi de lui
 PATIENCE = 3600          # secondes : les archives de Solana tombent parfois en panne, et reviennent
+ESSAIS_LECTURE = 4       # avant d'admettre qu'une transaction est introuvable
 TIRAGE = 25              # trades lus à chaque tirage
 FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
 MISE_MIN = 100           # dollars dans ce trade : sur 91 traders relus, les 11 bons misaient tous plus de 87 $ en moyenne
@@ -195,8 +196,12 @@ class Chercheur:
             pause = min(60, pause + 5)
 
     def transaction(self, signature):
-        return self.lire("getTransaction", signature, {
-            "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1})
+        """Une transaction que Solana a lui-même listée. Certains de ses serveurs ne la trouvent pas : on redemande."""
+        for _ in range(ESSAIS_LECTURE):
+            if tx := self.lire("getTransaction", signature, {
+                    "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1}):
+                return tx
+        return None
 
     # ------------------------------------------------------------ qui étudier ?
 
