@@ -77,7 +77,7 @@ MISE = reglage("COPIEUR_MISE", 0.1)                   # SOL par achat
 POSITIONS_MAX = reglage("COPIEUR_POSITIONS_MAX", 30)
 PERTE_JOUR_MAX = reglage("COPIEUR_PERTE_JOUR_MAX", 0.5)  # SOL : plus d'achat au-delà
 TRADERS_MAX = reglage("COPIEUR_TRADERS_MAX", 10)       # suivis en même temps, essais compris
-LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_MIN", 4000.0)  # USD
+LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE", 2500.0)   # USD ; au-dessus d'un coin qui vient de naître
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
@@ -324,8 +324,10 @@ def analyser_tx(tx, wallet):
 
 # ---------------------------------------------------------------- filtre des tokens
 
-def refus_token(t):
-    """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus."""
+def refus_token(t, souple=False):
+    """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus.
+    `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets. Son étude compte déjà ceux
+    qui s'effondrent ; la part du créateur, elle, annonce les pires et reste surveillée."""
     audit, liquidite = t.get("audit") or {}, t.get("liquidity") or 0
     gros, createur = audit.get("topHoldersPercentage"), audit.get("devBalancePercentage") or 0
     if (t.get("mcap") or 0) > CAP_MAX:
@@ -340,6 +342,8 @@ def refus_token(t):
         return "le créateur peut geler la revente"
     if createur > CREATEUR_MAX:
         return f"le créateur détient encore {createur:.0f} % des tokens"
+    if souple:
+        return ""
     if gros is None:
         return "répartition des tokens inconnue"
     if gros > CONCENTRATION_MAX:
@@ -477,6 +481,9 @@ class Portefeuille:
         # au carré comparée à la variance / n, tout se simplifie en : somme au carré > somme des carrés.
         return (bool(s) and s["copies"] >= COPIES_REEL and s["parts"] >= GAIN_REEL * s["copies"]
                 and s["parts"] ** 2 > s["carres"])
+
+    def souple(self, wallet):
+        return any(t["wallet"] == wallet and t.get("souple") for t in self.e["selection"]["traders"])
 
     def fiches(self):
         """Les traders conseillés, puis ceux que le bot essaie."""
@@ -761,7 +768,7 @@ class Copieur:
                         asyncio.to_thread(coter, mint, SOL, essai))
                     quantite = int(recu * (1 - GLISSEMENT))
                     hausse = mise / max(quantite, 1) / prix - 1
-                    raison = refus_token(infos)
+                    raison = refus_token(infos, self.p.souple(wallet))
                     if not raison and hausse > HAUSSE_MAX:
                         raison = f"prix déjà {hausse:+.0%} par rapport au trader"
                     if not raison and net(retour * quantite / essai, frais) < mise * (1 - ALLER_RETOUR_MAX):

@@ -77,6 +77,11 @@ def test_refus_token():
                       ("isSus", True), ("topHoldersPercentage", 80),
                       ("topHoldersPercentage", None), ("devBalancePercentage", 46)]:
         assert c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}), k
+        # Les traders étudiés sur des coins tout neufs : seule la répartition des tokens est acceptée.
+        assert bool(c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}, souple=True)) == (
+            k != "topHoldersPercentage"), k
+    assert c.refus_token({**BON, "liquidity": 3000}) == ""
+    assert c.refus_token({**BON, "liquidity": 2000}) and c.refus_token({**BON, "liquidity": 2000}, souple=True)
 
 
 def test_lire_positions():

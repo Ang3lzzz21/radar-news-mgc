@@ -122,8 +122,8 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 |---|---|---|
 | Copie le trader après | 2 à 4 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
-| Trader copié au départ | miloshquant | miloshquant |
-| Achats au départ | environ 2 par semaine | environ 1 par semaine |
+| Traders copiés au départ | miloshquant, et six autres à l'essai | miloshquant |
+| Achats au départ | environ 4 par jour | environ 1 par semaine |
 | Cherche d'autres traders tout seul | oui, jour et nuit | non |
 | Vrai argent | possible (sur le petit serveur seulement) | non |
 
@@ -131,7 +131,7 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 ### Qui il suit
 
-97 traders ont été étudiés en détail, parmi 1 455 gagnants de fomo (vous pouvez voir leurs profils dans l'application). Un seul passe tous les contrôles : miloshquant. Voici ce que le copieur aurait gagné avec lui en 2026, avec 3 % de frais par ordre :
+Plus de 9 000 wallets ont été passés au crible, et une cinquantaine examinés coin par coin. Un seul passe tous les contrôles : miloshquant. Voici ce que le copieur aurait gagné avec lui en 2026, avec 3 % de frais par ordre :
 
 | miloshquant copié | Coins | Gain moyen par copie | Copies gagnantes |
 |---|---|---|---|
@@ -140,27 +140,40 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 Pour le mode rapide, le vrai prix cinq secondes après lui a été relevé sur la blockchain pour ses derniers coins, puis l'écart appliqué à tous.
 
+Six autres sont prometteurs, mais pas prouvés. Le mode rapide les essaie **en argent fictif seulement** :
+
+| À l'essai | Copies | Gain moyen par copie | Copies gagnantes |
+|---|---|---|---|
+| AKzv…jgjZ | 40 | +30 % (entre +10 % et +50 %) | 70 % |
+| GMEs…Q6f6 | 109 | +16 % (entre −2 % et +34 %) | 35 % |
+| 6fx9…KXeb | 29 | +86 % (entre +2 % et +170 %) | 41 % |
+| CGK8…EQDH | 33 | +22 % (entre −4 % et +48 %) | 39 % |
+| AloneEarly | 36 | +23 % (entre −3 % et +49 %) | 50 % |
+| 9phe…5vZh | 47 | +34 % (entre −12 % et +80 %) | 34 % |
+
+Chaque prix a été relevé sur la blockchain, cinq secondes après chacun de leurs trades. Attention à AKzv…jgjZ : quelques wallets détiennent au départ la moitié de ses coins, qui finissent presque tous à zéro. Pour lui seul, le copieur accepte cette concentration.
+
 - **Les petits coins seulement.** Sur 9 400 achats de 97 gagnants de fomo, copier leurs coins de moins de 30 000 $ aurait rapporté 5 % en moyenne, et copier ceux de plus de 100 000 $ aurait fait perdre 17 %. Même chez les meilleurs, les gros coins n'ont rien rapporté : le copieur n'en achète pas.
 - **La vitesse compte.** Les bons traders sont suivis par d'autres bots : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 %. Le copieur refuse un achat si le prix a pris plus de 15 %.
 - **Un bon trader ne le reste pas toujours.** 0xx_Hammy a été copié au tout début, puis retiré le 26 décembre 2026 : depuis la fin septembre, le prix prend environ 30 % dans les cinq secondes après lui, et la plupart des copies perdraient.
-- **Ce n'est pas une preuve.** Ce trader a été choisi parce qu'il vient de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. L'argent fictif sert à vérifier sur ses **nouveaux** trades, sans rien risquer.
+- **Ce n'est pas une preuve.** Ces traders ont été choisis parce qu'ils viennent de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. L'argent fictif sert à vérifier sur leurs **nouveaux** trades, sans rien risquer.
 - **Rappel** : neuf wallets fomo sur dix [perdent de l'argent](https://bitquery.io/investigations/fomo-app-traders-lose-money), frais compris.
 
 ### Il en cherche d'autres tout seul
 
 Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : tous les trades de fomo sont publics, inscrits sur la blockchain Solana.
 
-1. Il étudie un trader après l'autre : d'abord près de 300 gagnants de fomo jamais étudiés (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
+1. Il étudie un trader après l'autre : d'abord près de 200 traders prometteurs à qui il manque des preuves (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
 2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades. S'il est prometteur mais que les preuves manquent, il le revoit dix jours plus tard.
 3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, et pas grâce à un seul coup de chance, il peut être copié avec du vrai argent. Après 15 copies sans gain, il est écarté.
 
-Ce tri a-t-il un sens ? Appliqué à des dates passées sur les 97 traders déjà étudiés, oui : ceux qui le réussissaient ont rapporté environ +26 % par copie dans les 30 jours suivants, contre −4 % pour les autres (en supposant qu'on achète 5 % plus cher qu'eux). C'est un indice, pas une preuve : ils n'étaient que six, tous choisis parmi des gagnants, et trois d'entre eux ont ensuite perdu. C'est pour cela que l'essai en argent fictif existe.
+Ce tri a-t-il un sens ? Oui, d'après un essai sur sept semaines passées et 8 366 wallets : ceux que les semaines d'avant plaçaient en tête ont ensuite rapporté environ +15 % par copie (385 copies), et ceux qui perdaient ont continué à perdre, −21 % (en supposant qu'on achète 5 % plus cher qu'eux). C'est un indice, pas une preuve : le gain vient de quelques gros coups, et deux copies sur trois ont perdu. C'est pour cela que l'essai en argent fictif existe.
 
-Les traders copiables sont rares : 1 sur les 97 étudiés à la main. Il peut donc se passer des jours, parfois des semaines, entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
+Les traders copiables sont rares : environ un sur mille. Il peut donc se passer des jours, parfois des semaines, entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
 
 ### Fonctionnement
 
-- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 4 000 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
+- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 2 500 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
 - **Vente** : quand il vend, et dans la même proportion. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
 - **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose.
 
