@@ -17,13 +17,13 @@ import math
 import random
 import statistics
 import time
-from collections import Counter
 from pathlib import Path
 
 import copieur as c
 
 PAYEUR = "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51"  # paie les frais de réseau des trades faits dans fomo
 CANDIDATS = Path(__file__).resolve().parent / "listes" / "candidats.txt"
+SOUPLE = "souple"        # mot ajouté, dans cette liste, à ceux qui jouent des coins détenus par quelques wallets
 DEJA_LUS = CANDIDATS.with_name("deja_lus.txt")  # la date des études, puis les 8 premiers caractères de chaque wallet
 PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
 DEBORDE = 10, 20, 40     # secondes d'attente quand Solana en demande : insister gênerait la copie, qui se sert aussi de lui
@@ -53,6 +53,7 @@ REVOIR_J = 45            # jours avant de réexaminer un trader
 VOISINS = 30             # trades relus juste avant, puis juste après, l'achat d'un trader suivi
 RECUL = 400              # secondes après cet achat : le temps que les autres aient acheté
 COMPAGNON = 3            # coins en commun à partir desquels un wallet mérite d'être étudié
+DOUBLE = 10              # secondes : deux wallets qui achètent les mêmes coins à si peu d'écart n'en font qu'un
 COINS_VUS = 200          # derniers coins dont on retient les acheteurs
 ESPOIR_J, ESPOIR = 10, 0.002  # ou moins, si ses chances d'être bon dépassent déjà nettement celles d'un inconnu
 
@@ -143,7 +144,7 @@ class Chercheur:
             self.e = {"vus": {}, "file": [], "etudies": 0}
         self.e.setdefault("espoirs", {})  # {wallet: [jour où le revoir, pseudo]}
         self.e.setdefault("achats", [])   # [heure, trader, coin, signature, souple] : achats à regarder de plus près
-        self.e.setdefault("autour", {})   # {coin: [souple, wallets qui l'ont acheté en même temps qu'un trader suivi]}
+        self.e.setdefault("autour", {})   # {coin: [souple, {wallet qui l'a acheté avec un trader suivi : heure}]}
         date, *lus = (DEJA_LUS.read_text(encoding="utf-8") if DEJA_LUS.exists() else "").split() or [""]
         self.lus = set(lus) if date > c.jour(-REVOIR_J) else set()
 
@@ -184,21 +185,21 @@ class Chercheur:
 
     def candidats(self):
         """[(wallet, pseudo)] de la liste de départ. Une date en plus : il est inutile de l'étudier avant."""
+        return [(wallet, mots[0] if mots else wallet) for wallet, *mots in self.liste()
+                if [m for m in mots[1:] if m != SOUPLE] <= [c.jour()]]
+
+    def liste(self):
         lignes = CANDIDATS.read_text(encoding="utf-8").splitlines() if CANDIDATS.exists() else []
-        fiches = [(l.split() + [""])[:3] for l in lignes if l.strip() and not l.startswith("#")]
-        return [(wallet, nom or wallet) for wallet, nom, *date in fiches if date <= [c.jour()]]
+        return [l.split() for l in lignes if l.strip() and not l.startswith("#")]
 
     def suivant(self):
         """(wallet, nom) du prochain trader à étudier. None si le tirage n'a rien donné."""
         for wallet, (jour, nom) in self.e["espoirs"].items():
             if jour <= time.time() / 86400:
                 return wallet, nom
-        # Une étude sur deux seulement : un même opérateur a parfois des dizaines de wallets, qui achètent tous ensemble.
-        if self.e["etudies"] % 2 == 0:
-            souvent = Counter(w for _, wallets in self.e["autour"].values() for w in wallets)
-            for wallet, coins in souvent.most_common():
-                if coins >= COMPAGNON and not self.deja_vu(wallet) and wallet not in self.suivis():
-                    return wallet, c.court(wallet)
+        # Une étude sur deux seulement : ils sont nombreux, et jouent tous les mêmes coins.
+        if self.e["etudies"] % 2 == 0 and (compagnons := self.compagnons()):
+            return compagnons[0], c.court(compagnons[0])
         for wallet, nom in self.candidats():
             if not self.deja_vu(wallet):
                 return wallet, nom
@@ -209,6 +210,20 @@ class Chercheur:
             if not self.deja_vu(wallet):
                 return wallet, c.court(wallet)
         return None
+
+    def compagnons(self):
+        """Ceux qui achètent souvent les mêmes coins que nos traders, le plus assidu d'abord. Sans les doubles : mêmes
+        coins, aux mêmes secondes qu'un trader suivi ou déjà étudié. C'est la même personne, ou un bot qui la copie."""
+        achats, suivis = {}, self.suivis()
+        for mint, (_, heures) in self.e["autour"].items():
+            for wallet, heure in heures.items():
+                achats.setdefault(wallet, {})[mint] = heure
+        connus = [a for w, a in achats.items() if w in suivis or self.deja_vu(w)]
+
+        def double(a):
+            return any(sum(abs(a[m] - b[m]) <= DOUBLE for m in a if m in b) >= max(COMPAGNON, 0.8 * len(a)) for b in connus)
+        return [w for w, a in sorted(achats.items(), key=lambda x: -len(x[1]))
+                if len(a) >= COMPAGNON and w not in suivis and not self.deja_vu(w) and not double(a)]
 
     def tirer(self):
         """Lit quelques trades fomo tout récents, et met de côté les wallets qui ont de l'argent."""
@@ -244,14 +259,15 @@ class Chercheur:
             apres = self.lire("getSignaturesForAddress", marche, {"before": borne, "until": signature, "limit": 1000})
             if len(apres) < 1000:
                 break
-        acheteurs = set()
+        heures = {wallet: tx["blockTime"]}
         for liste in avant, apres[::-1]:
             for s in [s for s in liste if not s["err"]][:VOISINS]:
                 tx = self.transaction(s["signature"])
-                acheteurs |= {k["pubkey"] for k in (tx["transaction"]["message"]["accountKeys"] if tx else ())
-                              if k["signer"] and solde(tx, k["pubkey"], mint, "postTokenBalances")
-                              > solde(tx, k["pubkey"], mint, "preTokenBalances")}
-        self.e["autour"][mint] = [souple, sorted(acheteurs - {wallet})]
+                for k in tx["transaction"]["message"]["accountKeys"] if tx else ():
+                    qui = k["pubkey"]
+                    if k["signer"] and solde(tx, qui, mint, "postTokenBalances") > solde(tx, qui, mint, "preTokenBalances"):
+                        heures[qui] = min(tx["blockTime"], heures.get(qui, tx["blockTime"]))
+        self.e["autour"][mint] = [souple, heures]
         self.e["autour"] = dict(list(self.e["autour"].items())[-COINS_VUS:])
 
     # ------------------------------------------------------------ aurait-on gagné à le copier ?
@@ -261,15 +277,19 @@ class Chercheur:
         ordre = c.analyser_tx(tx, wallet)
         if not ordre or not ordre["valeur"]:
             return None
-        if not ordre["en_usd"] and time.time() - self.sol[0] > 86400:
-            self.sol = time.time(), c.coter(c.SOL, c.USDC, c.LAMPORTS) / 1e6
         compte = coffre(tx, ordre["mint"], wallet)
         return {"heure": tx["blockTime"], "sens": ordre["sens"], "mint": ordre["mint"], "quantite": ordre["quantite"],
-                "dollars": ordre["valeur"] * (1 if ordre["en_usd"] else self.sol[1]),
+                "dollars": ordre["valeur"] * (1 if ordre["en_usd"] else self.prix_sol()),
                 "repere": {"marche": compte, "prix": prix_marche(tx, ordre["mint"], compte), "bloc": tx["slot"],
                            "reste": contenu(tx, compte),
                            "signature": tx["transaction"]["signatures"][0],
                            "tirelire": tirelire(tx, ordre["mint"], wallet)}}
+
+    def prix_sol(self):
+        """Dollars pour un SOL, demandés une fois par jour."""
+        if time.time() - self.sol[0] > 86400:
+            self.sol = time.time(), c.coter(c.SOL, c.USDC, c.LAMPORTS) / 1e6
+        return self.sol[1]
 
     def gains(self, positions, **ecarts):
         """Gain de chaque copie. Ce qu'il n'a pas vendu compte au prix du jour, ou pour rien si c'est invendable.
@@ -277,7 +297,7 @@ class Chercheur:
         ouverts = [p["mint"] for p in positions if p["fin"] is None]
         actuels = {t["id"]: (t.get("usdPrice") or 0) / 10 ** t["decimals"]
                    for fiches in c.par_paquets("/tokens/v2/search", "query", ouverts, 100) for t in fiches
-                   if (t.get("liquidity") or 0) >= c.LIQUIDITE_MIN}
+                   if (t.get("liquidity") or 0) >= c.LIQUIDITE_MIN * self.prix_sol()}
         gains = []
         for p in positions:
             actuel, fin = actuels.get(p["mint"], 0), p["debut"] + c.DUREE_MAX_J * 86400
@@ -512,7 +532,7 @@ class Chercheur:
             return None
         communs = [souple for souple, wallets in self.e["autour"].values() if wallet in wallets]
         return {"wallet": wallet, "nom": nom, "resultat": resultat, "depuis": time.time(),
-                "souple": sum(communs) > len(communs) / 2}
+                "souple": sum(communs) > len(communs) / 2 or any(l[0] == wallet and SOUPLE in l for l in self.liste())}
 
 
 def erreur_type(gains):

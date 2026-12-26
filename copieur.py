@@ -77,9 +77,9 @@ charger_reglages()
 CAPITAL = reglage("COPIEUR_CAPITAL", 10.0)            # SOL fictifs au départ
 MISE = reglage("COPIEUR_MISE", 0.1)                   # SOL par achat
 POSITIONS_MAX = reglage("COPIEUR_POSITIONS_MAX", 30)
-PERTE_JOUR_MAX = reglage("COPIEUR_PERTE_JOUR_MAX", 0.5)  # SOL : plus d'achat au-delà
 TRADERS_MAX = reglage("COPIEUR_TRADERS_MAX", 10)       # suivis en même temps, essais compris
-LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE", 2500.0)   # USD ; au-dessus d'un coin qui vient de naître
+SOUPLES_MAX = 5          # dont tant de « souples » au plus : ils achètent les mêmes coins, et perdent ou s'arrêtent ensemble
+LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_SOL", 40.0)  # SOL ; un coin qui vient de naître en a 30
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
@@ -386,15 +386,15 @@ def trop_vite(t, heure):
     return bool(naissance and passage and passage <= heure < min(naissance) + JEUNE)
 
 
-def refus_token(t, souple=False):
-    """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus.
+def refus_token(t, sol, souple=False):
+    """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus. `sol` : dollars pour un SOL.
     `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets. Son étude compte déjà ceux
     qui s'effondrent ; la part du créateur, elle, annonce les pires et reste surveillée."""
     audit, liquidite = t.get("audit") or {}, t.get("liquidity") or 0
     gros, createur = audit.get("topHoldersPercentage"), audit.get("devBalancePercentage") or 0
     if (t.get("mcap") or 0) > CAP_MAX:
         return f"coin déjà trop gros ({milliers(t['mcap'])} $)"
-    if liquidite < LIQUIDITE_MIN:
+    if liquidite < LIQUIDITE_MIN * sol:
         return f"liquidité trop faible ({milliers(liquidite)} $)"
     if trop_vite(t, time.time()):
         return "monté trop vite : né il y a moins d'un quart d'heure, et déjà sur le grand marché"
@@ -424,7 +424,7 @@ class Portefeuille:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except FileNotFoundError:
             self.e = {"capital": CAPITAL, "solde": CAPITAL, "positions": {}, "traders": {},
-                      "jour": jour(), "gain_jour": 0.0,
+                      "jour": jour(),
                       "reperes": {},      # dernière transaction traitée de chaque trader
                       "mouvement": False}  # un achat ou une vente depuis le dernier bilan
         # Chaque mode a ses traders, car leur retard n'est pas le même. Une liste plus récente que
@@ -468,7 +468,7 @@ class Portefeuille:
     def nouveau_jour(self):
         if self.e["jour"] == jour():
             return False
-        self.e["jour"], self.e["gain_jour"], self.e["reel"]["gain_jour"] = jour(), 0.0, 0.0
+        self.e["jour"], self.e["reel"]["gain_jour"] = jour(), 0.0
         self.sauver()
         return True
 
@@ -488,8 +488,8 @@ class Portefeuille:
         libre, total = self.argent_reel() if reel else (self.e["solde"], 0)
         if libre < (self.mise_reelle() + RESERVE if reel else MISE + FRAIS_ORDRE):
             return "solde insuffisant"
-        if (self.e["reel"]["gain_jour"] <= -PERTE_JOUR_REELLE * total if reel
-                else self.e["gain_jour"] <= -PERTE_JOUR_MAX):
+        # En fictif, pas de limite : l'essai doit aussi montrer la suite des mauvais jours.
+        if reel and self.e["reel"]["gain_jour"] <= -PERTE_JOUR_REELLE * total:
             return "perte maximale du jour atteinte"
         return ""
 
@@ -514,9 +514,10 @@ class Portefeuille:
         cout = p["cout"] * quantite / p["quantite"]
         gain = recu - cout
         compte = self.e["reel"] if p["reel"] else self.e
-        if not p["reel"]:
-            self.e["solde"] += recu
-        compte["gain_jour"] += gain
+        if p["reel"]:
+            compte["gain_jour"] += gain
+        else:
+            compte["solde"] += recu
         p["quantite"] -= quantite
         p["cout"] -= cout
         p["gain"] += gain
@@ -854,6 +855,7 @@ class Copieur:
             if not raison:
                 try:
                     prix = ordre["prix"] / (await self.prix_sol() if ordre["en_usd"] else 1)
+                    sol = self.sol_usd[1] or await self.prix_sol()  # le dernier connu suffit pour la liquidité
                     essai = max(1, int(mise / prix))  # ce qu'il aurait eu pour notre mise
                     # Tout en même temps : chaque seconde compte.
                     infos, (recu, pret), retour = await asyncio.gather(
@@ -862,7 +864,7 @@ class Copieur:
                         asyncio.to_thread(coter, mint, SOL, essai))
                     quantite = int(recu * (1 - GLISSEMENT))
                     hausse = mise / max(quantite, 1) / prix - 1
-                    raison = refus_token(infos, self.p.souple(wallet))
+                    raison = refus_token(infos, sol, self.p.souple(wallet))
                     if not raison and hausse > HAUSSE_MAX:
                         raison = f"prix déjà {hausse:+.0%} par rapport au trader"
                     if not raison and net(retour * quantite / essai, frais) < mise * (1 - ALLER_RETOUR_MAX):
@@ -1222,7 +1224,9 @@ class Copieur:
         def rang(w):
             return self.p.approuve(w), self.p.chances(w) * (AVANTAGE if w in suivis else 1)
         possibles = conseilles - ecartes - {*e["endormis"]} | {t["wallet"] for t in e["trouves"]}
-        choisis = set(sorted(sorted(possibles), key=rang, reverse=True)[:TRADERS_MAX])
+        classement = sorted(sorted(possibles), key=rang, reverse=True)
+        de_trop = [w for w in classement if self.p.souple(w)][SOUPLES_MAX:]  # seulement s'il reste des places
+        choisis = set(([w for w in classement if w not in de_trop] + de_trop)[:TRADERS_MAX])
         for t in e["trouves"]:
             if t.get("essai", False) != (t["wallet"] in choisis):
                 t.update(essai=t["wallet"] in choisis, depuis=time.time())

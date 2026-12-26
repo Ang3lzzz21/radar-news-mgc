@@ -1,44 +1,18 @@
 # Traders prometteurs, du meilleur au moins bon : le bot commence par eux. Avec une date : il a déjà été lu en entier,
 # et il faut attendre qu'il ait fait de nouveaux trades.
-# Vus sur au moins trois coins, au moment où Dgv3, AKzv, xGCX ou 6K9g les achetaient :
-2TZonxx5nxxBa5ss8KapyvbHXnrMXsJoNayMtVvejZ7D 2TZo…jZ7D
-9UunjnUtdZzkiw2JbfPR5zrrFTyRgK3sq9YYhoxMuWFb 9Uun…uWFb
-26Tg71vFkhWcmZiu2wy589sg88GKgRuoouZC4ysFv1A1 26Tg…v1A1
-6DMrC1UQNfLqqTcrJLaM4FDqZBeqHCtysNY6y6Kioqcf 6DMr…oqcf
-6KyarCEUNmZ7ZsmH8Wb85AxMVe8jokbnG5zQ32stPjp8 6Kya…Pjp8
-CASHUTaewCTUqa6j2SzD6vgBMvMLsNjdpuBYGTxWDBmi CASH…DBmi
-5Eu4myQ55U5EN1KFEzp1xdQeRLXwU6iDNkCMAo7THAX3 5Eu4…HAX3
-AXRQx2hXdDvb7sWBbKNXyADtFwpsBnp69UQwZ92jeX9p AXRQ…eX9p
-HDxfFXqE6sXZvu5aenNu4rPKNqmdUdHj5rEwzVM51jpD HDxf…1jpD
-4j1PwGvCSuB55CU6tmRXMLwJkmjJVUY7aKcWVQhdPEiV 4j1P…PEiV
-A6p7nrkB5YQyhWjJR1UW8jMxUiXrbB6HC6ps762jynEg A6p7…ynEg
-CR7K5qzzcEHNPfwTKCZDYV7x6cE2QK8SdYdpM4cQya1f CR7K…ya1f
-UK48ohwB8FN6ymY5kJwLJ3EV1kGfFyox5C4TpA3vmqV UK48…vmqV
-CVwjmDXhGfejBvrYstTkwqeyuJX8JUWXfBjstjJgUta5 CVwj…Uta5
-29ZyGVR6YdevjtQF8SeZGAaTjaTBe1vWywo4feFHxWdv 29Zy…xWdv
-Eta7c3QSZy2EkrTnr3BbDM2sCV6e8miC1D8PXCCvQMrH Eta7…QMrH
-DC7ALxrqA1Yvp8jWLfdKgHwhi2DfosLPcAiaMxWqUv68 DC7A…Uv68
-RknQm8M9oQy3fTndYSJEizkmYaLtco7umuRUUpSphAV RknQ…phAV
-6QacNcHg8ouAyQro1wVFAYTQAQDhzjdNPJEZXaAQ6VUz 6Qac…6VUz
-4f56P5N6A3ba7oZA4Fbab7Df8A1xdyEHcqL5Kxy8gU9B 4f56…gU9B
-5KMqB9bjfZDuVhrxxQrjsvyWKQHzztfwPJjsTryMBSCd 5KMq…BSCd
-GRfFsLqAkmKUoPuutxCr13acGtQRiWTerbvEY9bUMcfY GRfF…McfY
-HKcRdTQiQWwYfwFjT46UQXEMPhZQTAiU2kAh79WFYFXP HKcR…YFXP
-9wLN6VkQjhTsGUWGyY3JxqfyEPQAj1yXYXT37oaCzyCx 9wLN…zyCx
-BEgBqxKNA4aunzgAcboRQAH9fCUme22qaryWyZt4pSNT BEgB…pSNT
-J6SY57HnewsWMhDvMKggpDfZCLFoS5Wnbn9d2j1BGpF9 J6SY…GpF9
-Hv8nLpu2CzrZCQAR5nFjM7SLrbc4hrSqGEAKdwhzzmht Hv8n…zmht
-HmgZv3TKgTkGmEDRc3LNVUKCyvUSdNWJLhbWzWHw3jEw HmgZ…3jEw
-43ArvrrvWr5rz9yhWzRdGrcPmMNbmXj2KdSmhxhzHrc5 43Ar…Hrc5
-GiZBjittr5ugxFE9b7psismTtGEYgjHqHwuGiMX58n5n GiZB…8n5n
-9wzN83E4DYvkZEUU9CYhDRcCj1TW8gfaA2HCMJ2vjgKg 9wzN…jgKg
-DuNjQe8vrymxvBmCCVJBkGUaxh4xTjXKJWqgWJ8ySoY DuNj…ySoY
-HtEq9N6zEX8xjhzDNEjrvKh6brpTQ6JeUnwshp1Mkjur HtEq…kjur
-G8ASzNwgU93vUxzNEpwkG38dT3zLXXep7JYTbmkKSF4R G8AS…SF4R
-4b6epmngaDs8UU1BKTP1CKuQPGnWuucHKfQfjDt6LucC 4b6e…LucC
-ExCoeZxmR4U1cKCnwQvN5cx7769sfJ3TWMjehyvKZr1Y ExCo…Zr1Y
-ESMA99Hy9agYryCUjqpni8ENxNDszCxApb5cwd48S8fq ESMA…S8fq
-3z7PZCDNMeiLnGwHNAJ5SNeZ47JRhCpiHSPwd53f5oxa 3z7P…5oxa
+# Vus sur au moins trois coins, au moment où Dgv3, AKzv, xGCX ou 6K9g les achetaient. « souple » : comme eux, il joue
+# des coins détenus par quelques wallets, et le bot doit accepter ces coins pour pouvoir le copier.
+RknQm8M9oQy3fTndYSJEizkmYaLtco7umuRUUpSphAV RknQ…phAV souple
+6DMrC1UQNfLqqTcrJLaM4FDqZBeqHCtysNY6y6Kioqcf 6DMr…oqcf souple
+26Tg71vFkhWcmZiu2wy589sg88GKgRuoouZC4ysFv1A1 26Tg…v1A1 souple
+Hv8nLpu2CzrZCQAR5nFjM7SLrbc4hrSqGEAKdwhzzmht Hv8n…zmht souple
+GRfFsLqAkmKUoPuutxCr13acGtQRiWTerbvEY9bUMcfY GRfF…McfY souple
+HmgZv3TKgTkGmEDRc3LNVUKCyvUSdNWJLhbWzWHw3jEw HmgZ…3jEw souple
+DC7ALxrqA1Yvp8jWLfdKgHwhi2DfosLPcAiaMxWqUv68 DC7A…Uv68 souple
+ExCoeZxmR4U1cKCnwQvN5cx7769sfJ3TWMjehyvKZr1Y ExCo…Zr1Y souple
+4j1PwGvCSuB55CU6tmRXMLwJkmjJVUY7aKcWVQhdPEiV 4j1P…PEiV souple
+ESMA99Hy9agYryCUjqpni8ENxNDszCxApb5cwd48S8fq ESMA…S8fq souple
+9UunjnUtdZzkiw2JbfPR5zrrFTyRgK3sq9YYhoxMuWFb 9Uun…uWFb souple
 # Les autres :
 DvQVZh8V8mfr1q7SwuwmWWN63bXMMGwQtzWwQ44sQpH4 DvQV…QpH4
 FqtwC4VttBkLLA2JAfkwL2gKczNFFok68EnXC77dWv8q Fqtw…Wv8q

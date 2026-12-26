@@ -69,34 +69,36 @@ def test_wsol_et_echange_entre_tokens():
 
 
 def test_refus_token():
-    assert c.refus_token(BON) == ""
-    assert c.refus_token({})
-    assert c.refus_token({**BON, "liquidity": 100})
-    assert c.refus_token({**BON, "mcap": 99_000}) == ""
-    assert c.refus_token({**BON, "mcap": 250_000}) == "coin déjà trop gros (250 000 $)"
+    assert c.refus_token(BON, 60) == ""
+    assert c.refus_token({}, 60)
+    assert c.refus_token({**BON, "liquidity": 100}, 60)
+    assert c.refus_token({**BON, "mcap": 99_000}, 60) == ""
+    assert c.refus_token({**BON, "mcap": 250_000}, 60) == "coin déjà trop gros (250 000 $)"
     for k, valeur in [("mintAuthorityDisabled", None), ("freezeAuthorityDisabled", False),
                       ("isSus", True), ("topHoldersPercentage", 80),
                       ("topHoldersPercentage", None), ("devBalancePercentage", 46)]:
-        assert c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}), k
+        assert c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}, 60), k
         # Les traders étudiés sur des coins tout neufs : seule la répartition des tokens est acceptée.
-        assert bool(c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}, souple=True)) == (
+        assert bool(c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}, 60, souple=True)) == (
             k != "topHoldersPercentage"), k
-    assert c.refus_token({**BON, "liquidity": 3000}) == ""
-    assert c.refus_token({**BON, "liquidity": 2000}) and c.refus_token({**BON, "liquidity": 2000}, souple=True)
+    # Un coin qui vient de naître contient l'équivalent de 30 SOL : trop peu, quel que soit le prix du SOL.
+    assert c.refus_token({**BON, "liquidity": 3000}, 60) == "" and c.refus_token({**BON, "liquidity": 2000}, 45) == ""
+    assert c.refus_token({**BON, "liquidity": 3000}, 100) == "liquidité trop faible (3 000 $)"
+    assert c.refus_token({**BON, "liquidity": 2000}, 60) and c.refus_token({**BON, "liquidity": 2000}, 60, souple=True)
 
 
 def test_trop_vite():
     def il_y_a(minutes):  # une date comme Jupiter les écrit
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60 * minutes))
     vite = {**BON, "createdAt": il_y_a(8), "graduatedAt": il_y_a(3)}
-    assert c.refus_token(vite) == c.refus_token(vite, souple=True) == (
+    assert c.refus_token(vite, 60) == c.refus_token(vite, 60, souple=True) == (
         "monté trop vite : né il y a moins d'un quart d'heure, et déjà sur le grand marché")
-    assert c.refus_token({**vite, "graduatedAt": None}) == ""                 # encore sur sa plateforme de lancement
-    assert c.refus_token({**vite, "createdAt": il_y_a(16)}) == ""
-    assert c.refus_token({**vite, "firstPool": {"createdAt": il_y_a(16)}}) == ""        # échangé depuis plus longtemps
-    assert c.refus_token({**vite, "createdAt": None, "firstPool": {"createdAt": il_y_a(8)}}) != ""
-    assert c.refus_token({**vite, "createdAt": "0001-01-01T00:00:00Z"}) == ""                     # date inconnue
-    assert c.refus_token({**vite, "createdAt": None}) == c.refus_token({**vite, "createdAt": "hier"}) == ""
+    assert c.refus_token({**vite, "graduatedAt": None}, 60) == ""                 # encore sur sa plateforme de lancement
+    assert c.refus_token({**vite, "createdAt": il_y_a(16)}, 60) == ""
+    assert c.refus_token({**vite, "firstPool": {"createdAt": il_y_a(16)}}, 60) == ""        # échangé depuis plus longtemps
+    assert c.refus_token({**vite, "createdAt": None, "firstPool": {"createdAt": il_y_a(8)}}, 60) != ""
+    assert c.refus_token({**vite, "createdAt": "0001-01-01T00:00:00Z"}, 60) == ""                     # date inconnue
+    assert c.refus_token({**vite, "createdAt": None}, 60) == c.refus_token({**vite, "createdAt": "hier"}, 60) == ""
     assert not c.trop_vite(vite, time.time() - 240)                         # à ce moment-là, il n'y était pas encore
 
 
@@ -255,14 +257,24 @@ def test_refus(bot, monkeypatch, capsys):
     bot.solde_trader, bot.prix = 10**6, 1300.0
     refuse("prix déjà +31%")
     refuse("prix déjà +31%", tx(0, 0, 10**6, extra=[(USDC, 100_000_000, 0)]))  # payé en dollars
-    bot.prix, bot.p.e["gain_jour"] = 1000.0, -9
-    refuse("perte maximale du jour")
-    bot.p.e["gain_jour"], bot.traders = 0, set()
+    bot.prix, bot.traders = 1000.0, set()
     refuse("")                                          # trader plus suivi
     assert not bot.messages
     bot.traders = {W}
     jouer(bot, monkeypatch, il_y_a(45))                 # il garde tout : on copie, même 45 minutes après
     assert F in bot.p.positions and "il y a 45 min" in bot.messages[0]
+
+
+def test_mauvais_jour(bot, monkeypatch):
+    """En argent fictif, dix pertes dans la journée n'arrêtent pas l'essai : la onzième copie compte aussi."""
+    for _ in range(10):
+        bot.prix = 1000.0
+        jouer(bot, monkeypatch, tx(**ACHAT))
+        bot.prix = 100.0
+        jouer(bot, monkeypatch, tx(1, 10**6, 0))
+    bot.prix = 1000.0
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    assert F in bot.p.positions and bot.p.e["traders"][W]["copies"] == 10 and bot.p.e["traders"][W]["gain"] < -.8
 
 
 def jouer_comme(b, monkeypatch, qui, t):
@@ -825,6 +837,24 @@ def test_les_meilleurs_places(bot, monkeypatch):
     c.TRADERS.write_text(json.dumps({**json.loads(liste), "date": time.time()}))
     bot.p.sauver()
     assert c.Portefeuille(bot.p.fichier).e["endormis"] == []  # une nouvelle liste : il a été revérifié
+
+
+def test_pas_tous_sur_les_memes_coins(bot, monkeypatch):
+    """Les traders « souples » achètent les mêmes coins : une partie des places seulement, sauf si d'autres restent vides."""
+    monkeypatch.setattr(c, "TRADERS_MAX", 4)
+    monkeypatch.setattr(c, "SOUPLES_MAX", 2)
+    e = bot.p.e
+    fiche = lambda l, n, **k: dict(wallet=l * 44, nom=l, resultat=f"+{n}% par copie, à 15% près (60 coins)", **k)
+    e["selection"]["traders"] = [fiche(l, n, souple=True) for l, n in (("A", 22), ("B", 16), ("C", 15))]
+
+    def noms():
+        asyncio.run(bot.choisir_traders())
+        return "".join(sorted(w[0] for w in bot.traders))
+    assert noms() == "ABC"                              # une place reste vide : C la garde
+    e["trouves"] = [fiche(l, n, depuis=time.time()) for l, n in (("M", 12), ("N", 11))]
+    assert noms() == "ABMN"                             # C a plus de chances que M et N, mais il fait comme A et B
+    e["trouves"].append(fiche("D", 25, depuis=time.time(), souple=True))
+    assert noms() == "ADMN" and [t.get("essai") for t in e["trouves"]] == [True] * 3  # D prend la place de B, pas celle de N
 
 
 def test_vraiment_bon(bot):
