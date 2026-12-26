@@ -22,6 +22,7 @@ class Chaine:
         self.createur, self.invendus, self.actuel, self.liquidite, self.bruit, self.age = "x", 0, 9.0, 1e6, 0, 3
         self.txs, self.fomo, self.monnaie, self.pas, self.mise = {}, [], USDC, 1, 100
         self.offre, self.offres_lues, self.inconnu = [20_000], [], ""  # chaque coin s'achète 1 $ : 20 000 $ en tout
+        self.virements = 0                              # mouvements de dollars qui ne sont pas des trades
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -80,7 +81,7 @@ class Chaine:
             liste += [{"signature": f"bruit {wallet[0]} {i} {k}", "err": None, "blockTime": heure} for k in range(self.bruit)]
         return liste
 
-    def rpc(self, methode, sujet, options, delai=10):
+    def rpc(self, methode, sujet, options, *_, delai=10):
         assert delai == c.ARCHIVES                      # il fouille de vieux trades : c'est parfois très long
         self.demandes.append(methode)
         if self.pannes:
@@ -94,6 +95,9 @@ class Chaine:
             if sujet % 2:
                 raise c.ErreurApi(f"Solana getBlock : Slot {sujet} was skipped, or missing")
             return {"signatures": [f"borne {sujet}"]}
+        if methode == "getTokenAccountsByOwner":
+            assert options == {"mint": USDC}
+            return {"value": [{"pubkey": "argent " + sujet}] if self.monnaie == USDC or self.virements else []}
         assert methode == "getSignaturesForAddress"
         if sujet == h.PAYEUR:
             return self.fomo
@@ -102,8 +106,10 @@ class Chaine:
             assert int(options["before"].split()[1]) - self.txs[fin]["slot"] in (23, 24)  # cinq secondes après lui
             s = f"suite {sujet[7:]} {self.txs[fin]['slot']}"
             return [{"signature": s, "err": None}] if s in self.txs else []
-        if sujet == "argent " + BON:                    # son compte en dollars : ses trades, sans le bruit
-            return [s for s in self.trader(BON)[::-1] if not s["signature"].startswith("bruit")][:options["limit"]]
+        if sujet.startswith("argent "):                 # son compte en dollars : ses trades, sans le bruit
+            if self.monnaie != USDC:
+                return [{"signature": f"virement {i}", "err": None, "blockTime": time.time()} for i in range(self.virements)]
+            return [s for s in self.trader(sujet[7:])[::-1] if not s["signature"].startswith("bruit")][:options["limit"]]
         return self.trader(sujet)[::-1][:options["limit"]]
 
 
@@ -162,8 +168,7 @@ def test_ecarter_vite(chaine, x):
     assert etudier(coins=24) == ("trop peu de coins gardés assez longtemps (24)", 48)
     assert etudier(age=8) == ("il ne trade plus", 0)
     assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
-    assert etudier(bruit=20) == ("la plupart de ses transactions ne sont pas des trades de coins", 60)
-    assert etudier(bruit=200) == ("trop rapide pour être copié", 0)
+    assert etudier(coins=600, pas=.01) == ("trop rapide pour être copié", 0)
 
 
 def test_abandon(chaine, x):
@@ -178,17 +183,24 @@ def test_abandon(chaine, x):
     assert coins_lus(.35, .35, .35, 5.0) == 170
 
 
-def test_lire_moins(chaine, x):
-    """Il ignore ce qui ne touche pas les dollars d'un trader qui paie en dollars, sans rien changer au verdict."""
+def test_trader_lent(chaine, x):
+    """Un coin tous les trois jours, et un wallet plein de publicités : il remonte assez loin quand même, sans les lire."""
     attendu = x.etudier(BON)
-    chaine.bruit = 4
+    assert attendu[0]
+    chaine.pas, chaine.bruit = 3, 60                    # les 1 000 dernières transactions ne couvrent que 16 coins
     chaine.lus.clear()
-    assert x.etudier(BON) == attendu
-    utiles = sum(not s.startswith("bruit") for s in chaine.lus)
-    assert utiles == 80 and len(chaine.lus) < 80 + h.TRI
-    chaine.monnaie = WSOL                               # il paie en SOL : il faut tout lire
-    chaine.lus.clear()
-    assert x.etudier(BON)[1] == attendu[1] and len(chaine.lus) == 40 * 6
+    assert x.etudier(BON) == attendu and len(chaine.lus) == 80 + h.SONDAGE[0]
+
+
+def test_payer_en_sol(chaine, x):
+    chaine.monnaie, chaine.bruit = WSOL, 2
+    for chaine.virements in 0, 100:                     # il a parfois des dollars, sans s'en servir pour trader
+        chaine.lus.clear()
+        assert x.etudier(BON)[1] == "+88% par copie, à 0% près (40 coins)" and len(chaine.lus) <= 40 * 4 + h.SONDAGE[0]
+    chaine.bruit = 20                                   # presque que des publicités : on n'y voit rien
+    assert not x.etudier(BON)[0]
+    chaine.virements = 0
+    assert x.etudier(NUL)[0] is False
 
 
 def test_trades_recents(chaine, x):

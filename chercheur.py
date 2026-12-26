@@ -30,7 +30,7 @@ SIGNATURES_MIN = 40
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
 INACTIF_J = 7            # jours sans trader
 RECENT_J = 2             # un coin acheté depuis moins longtemps ne dit encore rien, vendu ou non
-TRI = 40                 # transactions lues avant de savoir lesquelles ignorer
+SONDAGE = 10, 2          # transactions sans dollars essayées : à partir de 2 trades, il ne paie pas qu'en dollars
 RECENTES_MAX = 30        # au-delà, les transactions trop récentes pour compter sont lues en dernier
 # Après tant de coins, on continue seulement si le gain moyen + tant d'erreurs types est positif. Simulé sur
 # 94 traders : un tiers de lectures en moins, et 84 % des bons traders gardés au lieu de 88 %.
@@ -46,13 +46,6 @@ REVOIR_J = 45            # jours avant de réexaminer un trader
 def solde(tx, wallet, mint, cle):
     return sum(int(b["uiTokenAmount"]["amount"]) for b in tx["meta"].get(cle) or []
                if b.get("owner") == wallet and b["mint"] == mint)
-
-
-def compte_dollars(tx, wallet):
-    """Son compte en dollars, si cette transaction y touche."""
-    return next((tx["transaction"]["message"]["accountKeys"][b["accountIndex"]]["pubkey"]
-                 for cle in ("preTokenBalances", "postTokenBalances") for b in tx["meta"].get(cle) or []
-                 if b.get("owner") == wallet and b["mint"] == c.USDC), None)
 
 
 def coffre(tx, mint, wallet):
@@ -195,7 +188,7 @@ class Chercheur:
         return {"heure": tx["blockTime"], "sens": ordre["sens"], "mint": ordre["mint"], "quantite": ordre["quantite"],
                 "dollars": ordre["valeur"] * (1 if ordre["en_usd"] else self.sol[1]),
                 "repere": {"marche": compte, "prix": prix_marche(tx, ordre["mint"], compte), "bloc": tx["slot"],
-                           "signature": tx["transaction"]["signatures"][0], "dollars": compte_dollars(tx, wallet)}}
+                           "signature": tx["transaction"]["signatures"][0]}}
 
     def gains(self, positions, **ecarts):
         """Gain de chaque copie. Ce qu'il n'a pas vendu compte au prix du jour, ou pour rien si c'est invendable."""
@@ -218,22 +211,28 @@ class Chercheur:
             self.offres.update((t["id"], (t.get("circSupply") or 0) * 10 ** t["decimals"]) for t in fiches)
         return [p for p in positions if p["prix"] * self.offres[p["mint"]] <= c.CAP_MAX]
 
-    def utiles(self, signatures, trades):
-        """La moitié des transactions d'un wallet ne sont pas des trades : publicités, cadeaux, transferts. S'il paie
-        toujours en dollars, on ne lit que celles qui touchent son compte en dollars."""
-        comptes = {t["repere"]["dollars"] for t in trades}
-        if len(comptes) != 1 or None in comptes:
-            return signatures
-        liste = self.lire("getSignaturesForAddress", comptes.pop(), {"limit": 1000})
-        touchent = {s["signature"] for s in liste}
-        debut = liste[-1]["blockTime"] if len(liste) == 1000 else 0   # plus loin, la liste ne dit rien
-        return [s for s in signatures if s["signature"] in touchent or s["blockTime"] <= debut]
+    def mouvements(self, wallet):
+        """Ses 1 000 dernières transactions, de la plus récente à la plus ancienne. Dans fomo on paie en dollars : le
+        compte en dollars d'un trader ne montre que ses trades, alors que son wallet est plein de publicités et de
+        cadeaux. Un trader lent, qu'on ne reconnaît que sur des mois, passait ainsi inaperçu."""
+        toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
+        comptes = self.lire("getTokenAccountsByOwner", wallet, {"mint": c.USDC},
+                            {"encoding": "jsonParsed", "commitment": "confirmed"})["value"]
+        dollars = max((self.lire("getSignaturesForAddress", a["pubkey"], {"limit": 1000}) for a in comptes),
+                      key=len, default=[])
+        vues = {s["signature"] for s in dollars}
+        autres = [s for s in toutes if s["signature"] not in vues and not s["err"]]
+        if len(autres) > 0.1 * len(toutes):  # paie-t-il aussi autrement, en SOL par exemple ?
+            essais = (self.transaction(s["signature"]) for s in autres[::len(autres) // SONDAGE[0] + 1])
+            if sum(bool(tx and self.trade(tx, wallet)) for tx in essais) >= SONDAGE[1]:
+                return toutes
+        return dollars
 
     def etudier(self, wallet):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement)."""
         self.offres.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
         self.releves.clear()
-        toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
+        toutes = self.mouvements(wallet)
         signatures = [s for s in toutes if not s["err"]]
         if len(signatures) < SIGNATURES_MIN:
             return False, f"trop peu de trades ({len(signatures)})", 0
@@ -247,13 +246,11 @@ class Chercheur:
         if len(recentes) > RECENTES_MAX:
             signatures = signatures[len(recentes):] + recentes
 
-        trades, etapes, triees, suivi = [], list(ETAPES), False, False
+        trades, etapes, suivi = [], list(ETAPES), False
         for n, s in enumerate(signatures, 1):
             tx = self.transaction(s["signature"])
             if tx and (t := self.trade(tx, wallet)):
                 trades.append(t)
-            if n % TRI == 0 and not triees and len(trades) >= 10:
-                signatures[n:], triees = self.utiles(signatures[n:], trades), True  # la boucle continue sur le reste
             if n == 60 and len(trades) < 8:
                 return False, "la plupart de ses transactions ne sont pas des trades de coins", 0
             if n % 10 or not etapes:
