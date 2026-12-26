@@ -167,7 +167,7 @@ TELEGRAM_CHAT_ID = collez ici
 FIN
 ```
 
-3. Chez [DigitalOcean](https://www.digitalocean.com/pricing/droplets), créez un **Droplet** : **Ubuntu 24.04**, la taille la moins chère, connexion par mot de passe. Un nouveau compte reçoit [5 $ offerts pendant 90 jours](https://docs.digitalocean.com/platform/billing/signup-credit/), mais il faut une carte bancaire. Dans **Additional Options**, activez **Startup scripts** et collez-y votre texte. Validez.
+3. Chez [DigitalOcean](https://www.digitalocean.com/pricing/droplets), créez un **Droplet** : **Ubuntu 24.04**, la taille la moins chère, connexion par mot de passe. Un nouveau compte reçoit [5 $ offerts pendant 90 jours](https://docs.digitalocean.com/platform/billing/signup-credit/), mais il faut enregistrer un [moyen de paiement](https://docs.digitalocean.com/platform/billing/pay-bills/). Dans **Additional Options**, activez **Startup scripts** et collez-y votre texte. Validez.
 4. En quelques minutes, vous recevez sur Telegram une vérification, puis « Copieur en marche ». Rien au bout de dix minutes ? Le token ou l'Id est faux : supprimez le serveur et recommencez.
 
 Le serveur redémarre le bot après une panne et prend chaque jour la dernière version de ce dépôt. `sudo copieur` montre les commandes. **Pour ne plus payer, supprimez le Droplet** (Destroy) : l'éteindre ne suffit pas.
