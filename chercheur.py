@@ -37,6 +37,7 @@ ETAPES = (10, 1), (20, .5), (40, 0), (80, -.5), (120, -1), (160, -1)
 COINS_MIN = 25
 CERTITUDE = 1.64         # le gain moyen doit dépasser sa marge d'erreur, de tant d'erreurs types
 ESSAIS_PRIX = 12         # coins dont on relève le vrai prix
+SUIVI = 20, 5, 4         # après 20 coins, on relève 5 vrais prix : si 4 se sont envolés, d'autres bots le copient déjà
 BLOC = 0.216             # durée d'un bloc, en secondes
 REVOIR_J = 45            # jours avant de réexaminer un trader
 
@@ -103,6 +104,7 @@ class Chercheur:
         self.echecs = {}    # {wallet: études interrompues par une panne}
         self.sol = (0, 0)   # (heure, dollars pour un SOL)
         self.offres = {}    # {mint: nombre d'unités qui existent}
+        self.releves = {}   # {signature: de combien le prix a bougé après ce trade}
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -229,6 +231,7 @@ class Chercheur:
     def etudier(self, wallet):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement)."""
         self.offres.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
+        self.releves.clear()
         toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
         signatures = [s for s in toutes if not s["err"]]
         if len(signatures) < SIGNATURES_MIN:
@@ -243,7 +246,7 @@ class Chercheur:
         if len(recentes) > RECENTES_MAX:
             signatures = signatures[len(recentes):] + recentes
 
-        trades, etapes, triees = [], list(ETAPES), False
+        trades, etapes, triees, suivi = [], list(ETAPES), False, False
         for n, s in enumerate(signatures, 1):
             tx = self.transaction(s["signature"])
             if tx and (t := self.trade(tx, wallet)):
@@ -263,6 +266,10 @@ class Chercheur:
                 gains = self.gains(positions)
                 if statistics.mean(gains) + marge * erreur_type(gains) < 0:
                     return False, texte(gains), 0
+            if not suivi and len(positions) >= SUIVI[0]:
+                suivi = True
+                if self.trop_suivi(positions):
+                    return False, "le prix monte trop vite après lui", 0
         positions = self.copiables(trades)
         if len(positions) < COINS_MIN:
             return False, f"trop peu de coins gardés assez longtemps ({len(positions)})", 0
@@ -287,6 +294,14 @@ class Chercheur:
 
     # ------------------------------------------------------------ à quel prix serait-on arrivé ?
 
+    def trop_suivi(self, positions):
+        """D'autres bots le copient-ils déjà ? Vu sur ses derniers coins, avant de lire tous les autres."""
+        hausses = []
+        for p in positions[:-2 * SUIVI[1] - 1:-1]:
+            if len(hausses) < SUIVI[1] and p["achat"]["prix"]:
+                hausses.append(self.ecart(p["mint"], p["achat"]))
+        return sum(h is not None and h > c.HAUSSE_MAX for h in hausses) >= SUIVI[2]
+
     def ecarts_reels(self, positions):
         """[(hausse avant notre achat, baisse avant notre vente)], aux vrais prix de la blockchain. Sur ses
         derniers coins : un bon trader finit par être copié par d'autres bots, et le prix s'envole alors."""
@@ -303,6 +318,11 @@ class Chercheur:
 
     def ecart(self, mint, repere):
         """De combien le prix a bougé entre son trade et le moment où notre copie serait arrivée."""
+        if repere["signature"] not in self.releves:
+            self.releves[repere["signature"]] = self.relever(mint, repere)
+        return self.releves[repere["signature"]]
+
+    def relever(self, mint, repere):
         monnaie, prix = repere["prix"]
         # La première transaction d'un bloc un peu plus tardif sert de borne dans l'historique du marché.
         arrivee = repere["bloc"] + round(self.attente / BLOC)

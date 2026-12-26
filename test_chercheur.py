@@ -132,8 +132,17 @@ def test_etudier(chaine, x):
     assert x.etudier(BON)[:2] == (False, "il crée lui-même une partie de ses coins")
 
 
+def test_trop_suivi(chaine, x):
+    """Un bon trader que d'autres bots copient déjà : écarté sans lire tous ses trades."""
+    chaine.coins, chaine.apres = 200, [1.5, 1.5, 1.5, 1.5, 1.0]
+    assert x.etudier(BON)[:2] == (False, "le prix monte trop vite après lui") and len(chaine.lus) < 60
+    chaine.apres = [1.5, 1.5, 1.0, 1.5, 1.0]            # trois sur cinq : rien n'est sûr, l'étude continue
+    chaine.lus.clear()
+    assert x.etudier(BON)[:2] == (False, "le prix monte trop vite après lui") and len(chaine.lus) > 400
+
+
 def test_ecarter_vite(chaine, x):
-    """La plupart des traders sont écartés après quelques coins, sans relever de vrais prix."""
+    """La plupart des traders sont écartés après quelques coins, avec très peu de vrais prix relevés."""
     def etudier(**changements):
         depart = {k: getattr(chaine, k) for k in changements}
         vars(chaine).update(changements)
@@ -141,7 +150,7 @@ def test_ecarter_vite(chaine, x):
         chaine.demandes.clear()
         bon, texte, _ = x.etudier(BON)
         vars(chaine).update(depart)
-        assert not bon and "getBlock" not in chaine.demandes
+        assert not bon and chaine.demandes.count("getBlock") <= 2 * h.SUIVI[1]
         return texte, len(chaine.lus)
     assert etudier(fois=[.9]) == ("-22% par copie, à 0% près (10 coins)", 20)
     assert etudier(fois=[1.5] * 28 + [.9] * 12) == ("-22% par copie, à 0% près (10 coins)", 20)  # il ne gagne plus
