@@ -23,6 +23,7 @@ class Chaine:
         self.txs, self.fomo, self.monnaie, self.pas, self.mise = {}, [], USDC, 1, 100
         self.offre, self.offres_lues, self.inconnu = [20_000], [], ""  # chaque coin s'achète 1 $ : 20 000 $ en tout
         self.virements = 0                              # mouvements de dollars qui ne sont pas des trades
+        self.ailleurs = 0                               # un coin sur tant est revendu dans une autre application, en SOL
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -50,7 +51,7 @@ class Chaine:
             return {"accountIndex": i, "mint": m, "owner": proprio, "uiTokenAmount": {"amount": str(round(n))}}
         return {"slot": bloc, "blockTime": heure, "transaction": {"signatures": [signature], "message": {"accountKeys": [
             {"pubkey": k, "signer": k in (h.PAYEUR, wallet)} for k in
-            (h.PAYEUR, wallet, "coffre " + mint, "caisse " + mint, "jetons " + wallet, "marche " + mint, "argent " + wallet)]}},
+            (h.PAYEUR, wallet, "coffre " + mint, "caisse " + mint, f"jetons {mint} {wallet}", "marche " + mint, "argent " + wallet)]}},
             "meta": {"err": None, "fee": 5000, "preBalances": [10**9] * 7, "postBalances": [10**9] * 7,
                      "preTokenBalances": [b(2, mint, "marche " + mint, reserve + unites), b(4, mint, wallet, max(0, -unites)),
                                           b(3, monnaie, "marche " + mint, argent - dollars * par),
@@ -72,8 +73,10 @@ class Chaine:
                      self.sortie)):
                 if nom == "vente" and i < self.invendus:
                     continue
-                s = f"{wallet[0]} {nom} {i}"
-                self.txs[s] = self.tx(s, wallet, mint, t, x, dollars, unites, prix, monnaie=self.monnaie)
+                s, monnaie = f"{wallet[0]} {nom} {i}", self.monnaie
+                if nom == "vente" and self.ailleurs and i % self.ailleurs == 0:
+                    s, monnaie = "ailleurs " + s, WSOL
+                self.txs[s] = self.tx(s, wallet, mint, t, x, dollars, unites, prix, monnaie=monnaie)
                 liste.append({"signature": s, "err": None, "blockTime": t})
                 if suite != 1.0:                        # quelqu'un d'autre échange juste après lui
                     s = f"suite {mint} {x}"
@@ -109,7 +112,12 @@ class Chaine:
         if sujet.startswith("argent "):                 # son compte en dollars : ses trades, sans le bruit
             if self.monnaie != USDC:
                 return [{"signature": f"virement {i}", "err": None, "blockTime": time.time()} for i in range(self.virements)]
-            return [s for s in self.trader(sujet[7:])[::-1] if not s["signature"].startswith("bruit")][:options["limit"]]
+            return [s for s in self.trader(sujet[7:])[::-1]
+                    if not s["signature"].startswith(("bruit", "ailleurs"))][:options["limit"]]
+        if sujet.startswith("jetons "):                 # le compte où il range un coin : tous ses trades sur ce coin
+            _, mint, wallet = sujet.split()
+            return [{"signature": s, "err": None, "blockTime": t["blockTime"]} for s, t in list(self.txs.items())[::-1]
+                    if s.split()[-1] == str(int(mint[1:4])) and s.split()[-3] == wallet[0]]
         return self.trader(sujet)[::-1][:options["limit"]]
 
 
@@ -209,6 +217,17 @@ def test_payer_en_sol(chaine, x):
     assert x.etudier(NUL)[0] is False
 
 
+def test_ventes_ailleurs(chaine, x):
+    """Il achète dans fomo et revend parfois dans une autre application : sans la voir, on croirait qu'il garde le coin."""
+    chaine.ailleurs, chaine.actuel = 4, .1              # un coin sur quatre, qui ne vaut plus rien aujourd'hui
+    chaine.bruit = 24                                   # ces ventes sont perdues au milieu des publicités
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+    assert len(chaine.lus) == 80 + h.SONDAGE[1]
+    assert chaine.demandes.count("getSignaturesForAddress") == 2 + 10 + 2 * h.ESSAIS_PRIX
+    chaine.fois, chaine.actuel = [.5], 9.0              # il revend à perte des coins qui ont remonté sans lui
+    assert x.etudier(BON)[:2] == (False, "-57% par copie, à 0% près (11 coins)")
+
+
 def test_trades_recents(chaine, x):
     """Beaucoup de trades ces deux derniers jours : ils ne comptent pas encore, il les lit en dernier."""
     chaine.age, chaine.pas = 0, 1 / 24                  # un coin par heure, jusqu'à maintenant
@@ -270,6 +289,8 @@ def test_prix_marche(chaine):
     assert h.prix_marche(cher, "M", "coffre M") == (USDC, *[pytest.approx(5.0, abs=.001)] * 2)
     sol = chaine.tx("s", BON, "M", 0, 1, -100, -10**8, 1e-6, monnaie=WSOL)
     assert h.prix_marche(sol, "M", "coffre M") == (WSOL, *[pytest.approx(10.0, abs=.002)] * 2)
+    action = chaine.tx("s", BON, "M", 0, 1, 100, 10**8, 1e-6, monnaie="action")       # certains coins s'échangent ainsi
+    assert h.prix_marche(action, "M", "coffre M")[0] == "action"
     for cle in ("preTokenBalances", "postTokenBalances"):                             # pump.fun garde ses SOL à part
         sol["meta"][cle] = [b for b in sol["meta"][cle] if b["mint"] != WSOL]
     sol["meta"]["postBalances"][5] -= 10**9

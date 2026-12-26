@@ -31,6 +31,7 @@ JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions
 INACTIF_J = 10           # jours sans trader : les plus lents achètent un ou deux coins par semaine
 RECENT_J = 2             # un coin acheté depuis moins longtemps ne dit encore rien, vendu ou non
 SONDAGE = 20, 10, 2      # transactions sans dollars essayées, 10 s'il n'y a aucun trade : à 2, il ne paie pas qu'en dollars
+AILLEURS_MAX = 20        # trades relus, au plus, pour savoir ce qu'est devenu un coin qu'il a l'air de garder
 RECENTES_MAX = 30        # au-delà, les transactions trop récentes pour compter sont lues en dernier
 # Après tant de coins, on continue seulement si le gain moyen + tant d'erreurs types est positif. Simulé sur
 # 94 traders : un tiers de lectures en moins, et 84 % des bons traders gardés au lieu de 88 %.
@@ -58,6 +59,13 @@ def coffre(tx, mint, wallet):
     return tx["transaction"]["message"]["accountKeys"][i]["pubkey"] if ecart else ""
 
 
+def tirelire(tx, mint, wallet):
+    """Le compte où le trader garde ce token."""
+    i = next((b["accountIndex"] for cle in ("postTokenBalances", "preTokenBalances") for b in tx["meta"].get(cle) or []
+              if b["mint"] == mint and b.get("owner") == wallet), None)
+    return "" if i is None else tx["transaction"]["message"]["accountKeys"][i]["pubkey"]
+
+
 def prix_marche(tx, mint, compte):
     """(monnaie, prix payé par unité du token dans ce marché, prix juste après cette transaction)."""
     meta, cles = tx["meta"], [k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"]]
@@ -82,13 +90,16 @@ def prix_marche(tx, mint, compte):
         plein = reste(avant, ici) and reste(apres, ici)
         return monnaie, paye, paye * reste(avant, ici) / reste(apres, ici) if plein else paye
 
-    # La monnaie donnée en face, dans un autre compte du même marché…
-    for monnaie in (c.SOL, *c.STABLES):
-        for i in {*avant, *apres}:
-            b = apres.get(i) or avant[i]
-            echange = reste(apres, i) - reste(avant, i)
-            if b.get("owner") == marche and b["mint"] == monnaie and echange * tokens < 0:
-                return prix(monnaie, echange)
+    # La monnaie donnée en face, dans un autre compte du même marché : des SOL, des dollars, parfois une action…
+    echanges = {}
+    for i in {*avant, *apres}:
+        b = apres.get(i) or avant[i]
+        echange = reste(apres, i) - reste(avant, i)
+        if b.get("owner") == marche and b["mint"] != mint and echange * tokens < 0:
+            echanges[b["mint"]] = echange
+    for monnaie in (c.SOL, *c.STABLES, *sorted(echanges)):
+        if monnaie in echanges:
+            return prix(monnaie, echanges[monnaie])
     if marche in cles:  # … ou directement en SOL (pump.fun)
         i = cles.index(marche)
         echange = meta["postBalances"][i] - meta["preBalances"][i]
@@ -105,6 +116,7 @@ class Chercheur:
         self.sol = (0, 0)   # (heure, dollars pour un SOL)
         self.offres = {}    # {mint: nombre d'unités qui existent}
         self.releves = {}   # {signature: de combien le prix a bougé après ce trade}
+        self.verifies = set()  # coins qu'il a l'air de garder, et dont on a cherché la vente ailleurs
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -198,7 +210,8 @@ class Chercheur:
         return {"heure": tx["blockTime"], "sens": ordre["sens"], "mint": ordre["mint"], "quantite": ordre["quantite"],
                 "dollars": ordre["valeur"] * (1 if ordre["en_usd"] else self.sol[1]),
                 "repere": {"marche": compte, "prix": prix_marche(tx, ordre["mint"], compte), "bloc": tx["slot"],
-                           "signature": tx["transaction"]["signatures"][0]}}
+                           "signature": tx["transaction"]["signatures"][0],
+                           "tirelire": tirelire(tx, ordre["mint"], wallet)}}
 
     def gains(self, positions, **ecarts):
         """Gain de chaque copie. Ce qu'il n'a pas vendu compte au prix du jour, ou pour rien si c'est invendable.
@@ -230,6 +243,18 @@ class Chercheur:
             self.offres.update((t["id"], (t.get("circSupply") or 0) * 10 ** t["decimals"]) for t in fiches)
         return [p for p in positions if p["prix"] * self.offres[p["mint"]] <= c.CAP_MAX]
 
+    def ventes_ailleurs(self, wallet, trades, liste):
+        """Certains achètent dans fomo, puis revendent dans une autre application, en SOL : leur compte en dollars n'en
+        montre rien, et on croit qu'ils gardent le coin. Le compte où ils le rangeaient, lui, montre tout."""
+        for p in self.copiables(trades):
+            if p["fin"] is None and p["achat"]["tirelire"] and p["mint"] not in self.verifies:
+                self.verifies.add(p["mint"])
+                tout = self.lire("getSignaturesForAddress", p["achat"]["tirelire"], {"limit": 1000})
+                for s in [s for s in tout if not s["err"] and s["signature"] not in liste][:AILLEURS_MAX]:
+                    tx = self.transaction(s["signature"])
+                    if tx and (t := self.trade(tx, wallet)):
+                        trades.append(t)
+
     def mouvements(self, wallet):
         """Ses 1 000 dernières transactions, de la plus récente à la plus ancienne. Dans fomo on paie en dollars : le
         compte en dollars d'un trader ne montre que ses trades, alors que son wallet est plein de publicités et de
@@ -257,8 +282,8 @@ class Chercheur:
     def etudier(self, wallet):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement). La note d'un
         trader refusé est positive s'il est prometteur et qu'il lui manque seulement des preuves."""
-        self.offres.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
-        self.releves.clear()
+        for memoire in self.offres, self.releves, self.verifies:
+            memoire.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
         toutes = self.mouvements(wallet)
         signatures = [s for s in toutes if not s["err"]]
         if len(signatures) < SIGNATURES_MIN:
@@ -273,7 +298,7 @@ class Chercheur:
         if len(recentes) > RECENTES_MAX:
             signatures = signatures[len(recentes):] + recentes
 
-        trades, etapes, suivi = [], list(ETAPES), False
+        trades, etapes, suivi, liste = [], list(ETAPES), False, {s["signature"] for s in toutes}
         for n, s in enumerate(signatures, 1):
             tx = self.transaction(s["signature"])
             if tx and (t := self.trade(tx, wallet)):
@@ -291,6 +316,8 @@ class Chercheur:
             if len(positions) >= etapes[0][0]:
                 while etapes and etapes[0][0] <= len(positions):
                     marge = etapes.pop(0)[1]
+                self.ventes_ailleurs(wallet, trades, liste)
+                positions = self.copiables(trades)
                 gains = self.gains(positions)
                 if statistics.mean(gains) + marge * erreur_type(gains) < 0:
                     return False, texte(gains), 0
@@ -298,6 +325,7 @@ class Chercheur:
                 suivi = True
                 if self.trop_suivi(positions):
                     return False, "le prix monte trop vite après lui", 0
+        self.ventes_ailleurs(wallet, trades, liste)
         positions = self.copiables(trades)
         gains = self.gains(positions) if len(positions) >= ETAPES[0][0] else []
         espoir = max(0.0, statistics.mean(gains) - erreur_type(gains)) if gains else 0
