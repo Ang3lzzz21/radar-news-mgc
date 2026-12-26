@@ -1,0 +1,55 @@
+name: Copieur de meme coins
+
+on:
+  schedule:
+    # Demandé toutes les 5 minutes, mais GitHub ne fait en pratique qu'un tour toutes les 45 minutes
+    # environ. Les traders suivis sont choisis pour rester copiables avec ce retard.
+    - cron: "4-59/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "normal ; bilan = gains et pertes sur Telegram ; test = vérifie chaque service"
+        type: choice
+        options: [normal, bilan, test]
+        default: normal
+
+permissions:
+  contents: write
+
+concurrency:
+  group: copieur
+  cancel-in-progress: false
+
+jobs:
+  copieur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Suivre les traders (argent fictif)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SOLANATRACKER_API_KEY: ${{ secrets.SOLANATRACKER_API_KEY }}
+          MODE: ${{ inputs.mode || 'normal' }}
+        run: python3 copieur.py "${MODE/normal/passage}"
+
+      - name: Mémoriser les positions
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$(git status --porcelain -- etat)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add etat
+            git commit -q -m "Copieur : positions fictives"
+            remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            for essai in 1 2 3 4 5; do
+              git pull -q --rebase "$remote" "$GITHUB_REF_NAME" && git push -q "$remote" "HEAD:$GITHUB_REF_NAME" && exit
+              sleep $((essai * 5))
+            done
+            echo "Positions non enregistrées : GitHub n'a pas répondu."
+            exit 1
+          fi

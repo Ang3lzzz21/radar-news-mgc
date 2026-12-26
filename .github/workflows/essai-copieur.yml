@@ -1,0 +1,40 @@
+# Essai temporaire du copieur sur un vrai serveur GitHub : aucune clé, aucun message, rien n'est enregistré.
+name: Essai du copieur (temporaire)
+
+on:
+  push:
+    branches: [claude/busy-ritchie-uysi6p]
+
+permissions:
+  contents: read
+
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Tests
+        run: pip install -q -r requirements-copieur.txt pytest && python3 -m pytest -q test_copieur.py
+      - name: Deux tours normaux
+        run: |
+          python3 copieur.py passage
+          python3 copieur.py passage
+          python3 copieur.py bilan
+      - name: Relire de vrais trades et copier en fictif
+        env:
+          COPIEUR_WALLETS: AjkTR1m5Uw6NiqZNBNgu4L3rQGZq365f7RR1xjokm4qi
+          COPIEUR_RETARD_MAX: "1000000"
+          COPIEUR_HAUSSE_MAX: "1000"
+        run: |
+          python3 - <<'PY'
+          import os, time
+          import copieur as c
+          w = os.environ["COPIEUR_WALLETS"]
+          liste = c.rpc("getSignaturesForAddress", w, {"limit": 300})
+          p = c.Portefeuille()
+          p.e["reperes"][w] = next(s["signature"] for s in liste if s["blockTime"] < time.time() - 30 * 3600)
+          p.sauver()
+          PY
+          time python3 copieur.py passage
+          python3 copieur.py bilan
