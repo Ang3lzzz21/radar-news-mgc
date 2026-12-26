@@ -25,6 +25,7 @@ class Chaine:
         self.virements = 0                              # mouvements de dollars qui ne sont pas des trades
         self.ailleurs = 0                               # un coin sur tant est revendu dans une autre application, en SOL
         self.vite, self.achats = 0, {}                  # un coin sur tant est monté trop vite ; heure de chaque achat
+        self.petits = 0                                 # un coin sur tant est acheté à sa naissance, sur pump.fun
         self.voisins = {}                               # {coin: (trades avant l'achat d'un trader suivi, trades après)}
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
@@ -70,6 +71,18 @@ class Chaine:
                                            b(3, monnaie, "marche " + mint, argent),
                                            b(6, monnaie, wallet, (solde + max(0, -dollars)) * par)]}}
 
+    def naissance(self, tx, dollars, unites):
+        """Le même échange, dans un coin de pump.fun : 30 SOL et 1,073 milliard de tokens au départ, en partie fictifs."""
+        meta, fois = tx["meta"], 1.073e15 / 30e9 * 1e9 / 10**8  # un SOL vaut 100 $
+        for cle in ("preTokenBalances", "postTokenBalances"):
+            meta[cle] = [b for b in meta[cle] if b["accountIndex"] != 3]  # le marché garde ses SOL à part
+            for b in meta[cle]:
+                n = int(b["uiTokenAmount"]["amount"])
+                if b["accountIndex"] in (2, 4):
+                    n = 10**15 + n * fois - 10**12 * fois if b["accountIndex"] == 2 else n * fois
+                    b["uiTokenAmount"] = {"amount": str(round(n))}
+        meta["postBalances"][5] += round(dollars * 1e7)
+
     def trader(self, wallet):
         """Ses transactions, de la plus ancienne à la plus récente."""
         debut, liste = time.time() - self.age * JOUR - self.coins * JOUR * self.pas, []
@@ -77,6 +90,7 @@ class Chaine:
         for i in range(self.coins):
             mint, heure, bloc, fois = f"T{i:03}" + "y" * 40, debut + i * JOUR * self.pas, 10**6 * (i + 1), self.fois[i % len(self.fois)]
             arrivee, self.achats[mint] = bloc + round(5 / h.BLOC), heure
+            petit = self.petits and i % self.petits == 0
             for nom, t, x, dollars, unites, prix, suite in (
                     ("achat", heure, bloc, 100, 10**8, 1e-6, self.apres[i % len(self.apres)]),
                     ("vente", heure + self.delai, bloc + 5000, -100 * fois, -10**8, 1e-6 * fois,
@@ -87,6 +101,8 @@ class Chaine:
                 if nom == "vente" and self.ailleurs and i % self.ailleurs == 0:
                     s, monnaie = "ailleurs " + s, WSOL
                 self.txs[s] = self.tx(s, wallet, mint, t, x, dollars, unites, prix, monnaie=monnaie)
+                if petit:
+                    self.naissance(self.txs[s], dollars, unites)
                 liste.append({"signature": s, "err": None, "blockTime": t})
                 if suite != 1.0:                        # quelqu'un d'autre échange juste après lui
                     s = f"suite {mint} {x}"
@@ -278,6 +294,21 @@ def test_coins_montes_trop_vite(chaine, x):
     assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (14)")
     chaine.coins = 80
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+
+
+def test_coins_trop_petits(chaine, x):
+    """Le bot refuse aussi ceux qui viennent de naître : l'étude ne les compte pas."""
+    chaine.fois, chaine.petits = [90.0, 1.0], 2                                                    # il ne gagne que là
+    assert x.etudier(BON)[:2] == (False, "-10% par copie, à 0% près (10 coins)")
+    chaine.fois = [.5, 2.0]
+    chaine.coins = 80
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+
+    def petit(fois, fictifs=h.FICTIFS):                 # le prix de départ, multiplié par tant
+        return h.trop_petit({"prix": (WSOL, 0, fois * 30e9 / 1.073e15, fictifs), "reste": 1.073e15 / fois**.5 - h.FICTIFS})
+    assert petit(1) and petit(1.7) and not petit(1.9) and not petit(10)                            # 30, 39, 41 et 95 SOL
+    assert not petit(1, fictifs=0)                      # ailleurs, ce calcul ne vaut rien : on garde le coin
+    assert not h.trop_petit({"prix": None, "reste": 1}) and not h.trop_petit({"prix": (WSOL, 0, 1, 1), "reste": None})
 
 
 def test_coins_non_vendus(chaine, x):

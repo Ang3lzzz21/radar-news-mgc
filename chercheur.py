@@ -129,6 +129,15 @@ def prix_marche(tx, mint, compte):
     return None
 
 
+def trop_petit(repere):
+    """Le coin venait-il de naître sur pump.fun quand le trader l'a acheté ? Le bot refuse ceux qui ont si peu de liquidité.
+    Sur 6 500 traders relus, 84 semblaient mériter un essai : huit ne le devaient qu'à ces achats."""
+    if not repere["prix"] or not repere["reste"]:
+        return False
+    _, _, prix, fictifs = repere["prix"]
+    return bool(fictifs) and prix * (repere["reste"] + fictifs) < c.LIQUIDITE_MIN * c.LAMPORTS
+
+
 class Chercheur:
     def __init__(self, fichier, attente=5, occupe=lambda: False, suivis=lambda: ()):
         self.fichier, self.attente, self.occupe, self.suivis = fichier, attente, occupe, suivis
@@ -310,7 +319,7 @@ class Chercheur:
 
     def copiables(self, trades):
         """Ses coins, du plus ancien au plus récent, sans ceux que le bot n'aurait pas copiés : déjà trop gros à son
-        achat, montés trop vite, ou revendus avant que notre copie n'arrive."""
+        achat, encore trop petits, montés trop vite, ou revendus avant que notre copie n'arrive."""
         limite = time.time() - RECENT_J * 86400
         positions = sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
                             and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
@@ -322,7 +331,8 @@ class Chercheur:
                                           {k: t.get(k) for k in ("createdAt", "firstPool", "graduatedAt")}))
                                for t in fiches)
         return [p for p in positions for offre, dates in [self.fiches[p["mint"]]]
-                if p["prix"] * offre <= c.CAP_MAX and not c.trop_vite(dates, p["debut"])]
+                if p["prix"] * offre <= c.CAP_MAX and not c.trop_vite(dates, p["debut"])
+                and not trop_petit(p["achat"])]
 
     def ventes_ailleurs(self, wallet, trades, liste):
         """Certains achètent dans fomo, puis revendent dans une autre application, en SOL : leur compte en dollars n'en

@@ -135,7 +135,7 @@ Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coi
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes | Chances d'être vraiment bon |
 |---|---|---|---|---|
-| xGCX…Xmkg, avec son ancien wallet | 137 | +14 % (entre +6 % et +22 %) | 46 % | 97 % |
+| xGCX…Xmkg, avec ses anciens wallets | 159 | +18 % (entre +10 % et +26 %) | 64 % | 95 % |
 | Dgv3…tJKT | 83 | +17 % (entre +5 % et +29 %) | 57 % | 69 % |
 | miloshquant | 55 | +27 % (entre +9 % et +45 %) | 45 % | 56 % |
 | AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | 61 % | 23 % |
@@ -146,13 +146,13 @@ Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coi
 | HSvv…Exmq | 31 | +10 % (entre −5 % et +25 %) | 42 % | 2 % |
 | CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | 34 % | 2 % |
 
-**Ne regardez que la dernière colonne.** En choisissant les meilleurs parmi des milliers, on choisit surtout les plus chanceux : leurs gains passés sont trop beaux. « Vraiment bon » veut dire qu'on gagnerait en le copiant longtemps. C'est très rare : copier un gros trader de fomo pris au hasard fait perdre 20 % par copie en moyenne (5 300 traders et 230 000 copies relus), et le bot suppose qu'un sur deux mille est vraiment bon. Chaque copie connue fait ensuite monter ou descendre ses chances à lui.
+**Ne regardez que la dernière colonne.** En choisissant les meilleurs parmi des milliers, on choisit surtout les plus chanceux : leurs gains passés sont trop beaux. « Vraiment bon » veut dire qu'on gagnerait en le copiant longtemps. C'est très rare : copier un gros trader de fomo pris au hasard fait perdre 20 % par copie en moyenne (5 300 traders et 230 000 copies relus), et le bot suppose qu'un sur deux mille est vraiment bon. Chaque copie connue fait ensuite monter ou descendre ses chances à lui, sans jamais dépasser 95 % : même le meilleur passé ne dit pas si un trader va changer.
 
 Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai quand, après au moins 10 copies fictives, il gagne et a au moins deux chances sur trois d'être vraiment bon.
 
 Attention à xGCX…Xmkg, Dgv3…tJKT, AKzv…jgjZ et 6K9g…EUDu : ils achètent presque toujours les mêmes coins, qui viennent sans doute d'une même équipe. Elle en lance plusieurs par semaine et achète elle-même la moitié des tokens à la naissance. Le prix monte pendant quelques minutes ou quelques heures, puis elle vend tout d'un coup : ces coins finissent presque tous à zéro. Ces quatre traders sont donc un seul pari, pas quatre : ils gagnent, perdent ou s'arrêtent ensemble. Pour eux, et pour les wallets trouvés autour d'eux, le copieur accepte que quelques wallets, ou le créateur du coin, détiennent autant de tokens, mais il ne leur laisse pas plus de cinq places sur dix.
 
-Derrière xGCX…Xmkg, il y a une seule personne et au moins dix wallets, qui envoient tous leur argent au même compte d'échange. Elle a acheté presque tous les coins de cette équipe depuis juillet 2026, le plus souvent dans la minute qui suit leur naissance : elle en fait peut-être partie. Son passé est donc bien plus long que celui de ce wallet, ouvert en novembre. Le jour où elle en change, le bot doit retrouver le nouveau parmi ceux qui achètent les mêmes coins que les autres traders.
+Derrière xGCX…Xmkg, il y a une seule personne et au moins dix wallets, qui envoient tous leur argent au même compte d'échange. Elle a acheté presque tous les coins de cette équipe depuis juillet 2026, le plus souvent dans la minute qui suit leur naissance : elle en fait peut-être partie. Son passé est donc bien plus long que celui de ce wallet, ouvert en novembre : la copier aurait rapporté chaque mois depuis juillet. Rien ne dit que cette équipe continuera pareil. Le jour où la personne change encore de wallet, le bot doit retrouver le nouveau parmi ceux qui achètent les mêmes coins que les autres traders.
 
 Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, le bot en fait deux copies fictives, et chacune est vendue quand le sien vend. Avec du vrai argent, il n'achète jamais deux fois le même coin en même temps.
 
@@ -169,7 +169,7 @@ Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : t
 1. Il étudie un trader après l'autre :
    - une fois sur deux, un wallet qui achète souvent les mêmes coins que les traders suivis, au même moment : à chaque achat d'un trader suivi, il relève qui a acheté ce coin juste avant et juste après lui, et retient les wallets vus sur trois coins. Il saute ceux qui achètent aux mêmes secondes qu'un trader déjà connu : c'est sans doute la même personne. Trois des dix traders du tableau ont été trouvés ainsi ;
    - sinon, d'abord ceux de `listes/candidats.txt`, les plus prometteurs, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte. Il saute ceux qui ont déjà été étudiés sans succès (`listes/deja_lus.txt`).
-2. Il refait les copies de ses anciens coins, et s'arrête dès que ses chances d'être vraiment bon deviennent trop faibles : une dizaine de coins suffit presque toujours. Pour les autres, il relève les vrais prix cinq secondes après leurs derniers trades, et garde ceux qui ont au moins 1 % de chances. C'est peu, mais vingt fois plus qu'un inconnu. S'il en manque un peu, il revoit le trader dix jours plus tard.
+2. Il refait les copies de ses anciens coins, sauf ceux que le bot aurait refusés (trop gros, trop petits, montés trop vite), et s'arrête dès que ses chances d'être vraiment bon deviennent trop faibles : une dizaine de coins suffit presque toujours. Pour les autres, il relève les vrais prix cinq secondes après leurs derniers trades, et garde ceux qui ont au moins 1 % de chances. C'est peu, mais vingt fois plus qu'un inconnu. S'il en manque un peu, il revoit le trader dix jours plus tard.
 3. Il l'essaie ensuite **en argent fictif**. Dix traders sont suivis au plus : ceux qui ont le plus de chances d'être vraiment bons. Un trader qui réussit son essai peut être copié avec du vrai argent : c'est bon signe, pas une garantie. Il laisse sa place si un autre a nettement plus de chances que lui, si les siennes ont presque disparu après 15 copies, ou s'il ne trade plus depuis deux semaines.
 
 Les vraiment bons sont très rares : il peut se passer des semaines entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.

@@ -867,6 +867,8 @@ def test_vraiment_bon(bot):
     assert c.chances(55, 14.85, 100) < c.chances(*passe) < c.chances(110, 29.7, 80.9)  # moins régulier, puis mieux connu
     assert c.chances(1000, 50, 300) > .98 and c.chances(1000, -50, 300) < .01          # on sait presque tout
     assert c.chances(5000, 9000, 18000) == 1 and c.chances(5000, -4900, 4850) == 0
+    toto["resultat"] = "+18% par copie, à 8% près (159 coins)"                         # mais on ne promet jamais 100 %
+    assert c.chances(*c.lire_resultat(toto["resultat"])) > .99 and bot.p.chances(W) == .95 and "95% (0 copie)" in bot.ligne(W)
 
     def approuve(resultat, copies, somme):
         toto["resultat"] = resultat

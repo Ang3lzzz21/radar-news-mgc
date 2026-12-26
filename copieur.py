@@ -127,6 +127,7 @@ RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de 
 # qu'un trader sur 2 000 est vraiment bon (+15 % par copie, à 10 % près), et chaque copie connue change ses chances.
 BONS = 1 / 2000
 CHANCE_ESSAI = 0.01      # chances d'être vraiment bon qu'il faut pour être essayé en argent fictif
+CHANCE_MAX = 0.95        # même le meilleur passé ne dit pas si un trader, ou l'équipe dont il achète les coins, va changer
 COUT_ORDRE = 0.03        # frais du pool, prix un peu moins bon et réseau, à chaque ordre
 ECART_ACHAT, ECART_VENTE = 0.025, 0.02  # moyennes de 93 traders : pour le premier tri, avant de les mesurer
 
@@ -544,7 +545,7 @@ class Portefeuille:
         """Chances qu'il soit vraiment bon, d'après son passé, étudié avant de le suivre, et ses copies."""
         passe = next((t["resultat"] for t in self.e["selection"]["traders"] + self.e["trouves"]
                       if t["wallet"] == wallet), "")
-        return chances(*map(sum, zip(lire_resultat(passe), self.copies(wallet))))
+        return min(CHANCE_MAX, chances(*map(sum, zip(lire_resultat(passe), self.copies(wallet)))))
 
     def ecartes(self):
         """Ceux qui n'ont presque plus de chances d'être bons, ou dont les vraies copies perdent."""
