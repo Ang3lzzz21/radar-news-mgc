@@ -1,0 +1,44 @@
+name: Texte du serveur (temporaire)
+
+on:
+  push:
+    branches: [claude/busy-ritchie-uysi6p]
+    paths: [.github/workflows/texte-serveur.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  envoyer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Envoyer le texte dans la conversation privée du propriétaire
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          PYTHONPATH: .
+        run: |
+          python3 - <<'PY'
+          import sys
+          import radar
+
+          if radar.probleme_secrets():
+              sys.exit(radar.probleme_secrets())
+          token, chat = radar.secrets_telegram()
+          if chat.startswith("-"):
+              sys.exit("Conversation de groupe : le token ne doit pas y être envoyé.")
+          texte = f"""#!/bin/bash
+          curl -fsSL --retry 10 --retry-all-errors https://raw.githubusercontent.com/Ang3lzzz21/radar-news-mgc/claude/busy-ritchie-uysi6p/serveur.sh > /root/serveur.sh
+          bash /root/serveur.sh <<FIN
+          TELEGRAM_BOT_TOKEN = {token}
+          TELEGRAM_CHAT_ID = {chat}
+          FIN"""
+          radar.envoyer("📋 <b>Le texte à coller dans DigitalOcean</b>, dans la case « Startup scripts ».\n"
+                        "Il est déjà rempli : copiez le message suivant en entier, sans rien changer. "
+                        "Ne l'envoyez à personne, et effacez-le une fois le serveur créé.")
+          radar.envoyer(f"<pre>{radar.esc(texte)}</pre>")
+          print("Texte envoyé.")
+          PY
