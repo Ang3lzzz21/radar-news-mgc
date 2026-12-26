@@ -25,7 +25,13 @@ class Chaine:
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
         monkeypatch.setattr(h, "CANDIDATS", tmp_path / "candidats.txt")
-        monkeypatch.setattr(h.time, "sleep", self.pauses.append)
+        self.avance, heure = 0, time.time
+        monkeypatch.setattr(h.time, "sleep", self.dormir)
+        monkeypatch.setattr(h.time, "time", lambda: heure() + self.avance)
+
+    def dormir(self, secondes):
+        self.pauses.append(secondes)
+        self.avance += secondes
 
     def jupiter(self, chemin, query):
         assert chemin == "/tokens/v2/search"
@@ -206,12 +212,21 @@ def test_pannes(chaine, x, capsys):
     chaine.pannes = [None, None, "code 429", "code 429", "TimeoutError"]
     assert x.tour() and chaine.pauses.count(5) == 1 and chaine.pauses.count(10) == 1 and chaine.pauses.count(15) == 1
     x.e["vus"].clear()
-    chaine.pannes = ["code 503"] * 99
+    chaine.pannes = [None] * 30 + ["Solana getTransaction : Failed to query long-term storage; please try again"] * 40
+    assert x.tour() and not x.echecs                    # une demi-heure de panne en pleine étude
+    x.e["vus"].clear()
+    chaine.pannes = ["code 503"] * 999
     for _ in range(2):
+        chaine.pauses.clear()
         with pytest.raises(c.ErreurApi):
             x.tour()
-        assert not x.deja_vu(BON)
+        assert not x.deja_vu(BON) and h.PATIENCE < sum(chaine.pauses) < h.PATIENCE + 120
     assert x.tour() is None and x.deja_vu(BON) and "non vérifié" in capsys.readouterr().out
+    chaine.pannes = ["Solana getTransaction : Transaction version (9) is not supported"] * 99
+    chaine.pauses.clear()
+    with pytest.raises(c.ErreurApi):
+        x.lire("getTransaction", "s", {})
+    assert 60 < sum(chaine.pauses) < 120
     x.e["vus"].clear()
     chaine.pannes, chaine.trader = [], lambda w: [{"bizarre": 1, "err": None}] * 50
     assert x.tour() is None and x.deja_vu(BON) and "KeyError" in capsys.readouterr().out

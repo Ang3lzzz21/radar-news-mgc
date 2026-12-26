@@ -21,6 +21,7 @@ import copieur as c
 PAYEUR = "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51"  # paie les frais de réseau des trades faits dans fomo
 CANDIDATS = Path(__file__).resolve().parent / "listes" / "candidats.txt"
 PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
+PATIENCE = 3600          # secondes : les archives de Solana tombent parfois en panne, et reviennent
 TIRAGE = 25              # trades lus à chaque tirage
 FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
 SIGNATURES_MIN = 40
@@ -105,8 +106,10 @@ class Chercheur:
         return wallet[:12] in self.e["vus"]
 
     def lire(self, methode, *parametres):
-        """Une lecture de la blockchain, à son tour, quand le bot n'en a pas besoin."""
-        for essai in range(6):
+        """Une lecture de la blockchain, à son tour, quand le bot n'en a pas besoin. En cas de panne, on patiente :
+        abandonner ferait perdre toute l'étude en cours."""
+        debut, pause = time.time(), 5
+        while True:
             time.sleep(max(0, self.lectures.get(methode, 0) + PAUSE - time.time()))
             while self.occupe():
                 time.sleep(1)
@@ -114,9 +117,12 @@ class Chercheur:
             try:
                 return c.rpc(methode, *parametres, delai=c.ARCHIVES)
             except c.ErreurApi as e:
-                if essai == 5 or "skipped" in str(e):  # bloc sauté : insister n'y changerait rien
+                # Quand Solana répond clairement non, insister n'y change rien.
+                non = str(e).startswith("Solana ") and "try again" not in str(e)
+                if "skipped" in str(e) or time.time() - debut > (60 if non else PATIENCE):
                     raise
-                time.sleep(5 * (essai + 1))  # serveur chargé : on laisse la place
+            time.sleep(pause)
+            pause = min(60, pause + 5)
 
     def transaction(self, signature):
         return self.lire("getTransaction", signature, {
