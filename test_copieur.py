@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import re
 import time
 import types
 import urllib.error
@@ -612,24 +613,27 @@ def test_bouges(bot, monkeypatch):
 
 
 def test_choisir_traders(bot, monkeypatch):
-    """Les traders conseillés, puis ceux que le bot trouve : essayés un peu, gardés s'ils gagnent."""
+    """Les traders conseillés et ceux que le bot trouve : essayés un peu, gardés s'ils ont encore leurs chances."""
     monkeypatch.setattr(c, "TRADERS_MAX", 3)
-    e, jour = bot.p.e, 86400
+    e, jour, bot.depart = bot.p.e, 86400, 0
     noms = lambda: sorted(w[0] for w in bot.traders)
+    trouve = lambda l, n, age=0, **k: dict(wallet=l * 44, nom=l, resultat=f"+{n}% par copie, à 15% près (60 coins)",
+                                           depuis=time.time() - age * jour, **k)
 
     def tour():
         bot.messages.clear()
         asyncio.run(bot.choisir_traders())
         return bot.messages
 
-    def copies(lettre, n, parts, compte=e, carres=0):
-        compte["traders"][lettre * 44] = {"copies": n, "gagnantes": 1, "gain": parts / 10, "parts": parts,
-                                          "carres": carres or parts ** 2 / n}
+    def copies(lettre, n, parts, compte=e):
+        compte["traders"][lettre * 44] = {"copies": n, "gagnantes": 1, "gain": parts / 10, "parts": parts, "carres": n / 2}
+    e["selection"]["traders"][0]["resultat"] = "+20% par copie, à 15% près (60 coins)"
     assert ["&lt;Toto&gt;" in m for m in tour()] == [True] and noms() == ["W"]
     assert not tour()                                   # rien de nouveau : pas de message
-    e["trouves"] += [dict(wallet=l * 44, nom=l, resultat="+9%", note=n, depuis=time.time())
-                     for l, n in (("A", .1), ("B", .3), ("C", .2), ("W", .9))]
+    e["trouves"] += [trouve("A", 9), trouve("B", 15), trouve("C", 12), trouve("W", 40)]
     assert "à l'essai en argent fictif (0 copies sur 10 au moins)" in tour()[0]
+    assert re.findall(r"<b>(.*)</b> :", bot.messages[0]) == ["&lt;Toto&gt;", "B", "C"]  # du meilleur au moins bon
+    assert "Chances qu'il soit vraiment bon : 13%\n" in bot.messages[0]
     assert noms() == ["B", "C", "W"]                    # deux places libres : les deux meilleurs
     assert not tour() and [t["nom"] for t in e["trouves"]] == ["A", "B", "C"]
     assert not bot.p.approuve("B" * 44) and not bot.p.approuve(W)
@@ -638,23 +642,24 @@ def test_choisir_traders(bot, monkeypatch):
     e["annonce"] = e["annonce"][:2]                     # l'annonce telle que l'écrivait la première version
     assert len(tour()) == 1 and not tour()
 
-    copies("B", 15, -.1)                                # perdant : écarté, A prend sa place
-    assert len(tour()) == 1 and noms() == ["A", "C", "W"]
+    copies("B", 14, -7)                                 # il perd : A, qui attendait, prend sa place
+    assert len(tour()) == 1 and noms() == ["A", "C", "W"] and [t["nom"] for t in e["trouves"]] == ["A", "B", "C"]
+    copies("B", 15, -7)                                 # presque plus aucune chance : écarté
+    assert not tour() and [t["nom"] for t in e["trouves"]] == ["A", "C"]
     copies("C", 10, 1.0)
-    assert not bot.p.approuve("C" * 44)                 # +10 % sur 10 copies, sans rien savoir d'autre : c'est trop peu
+    assert not bot.p.approuve("C" * 44)                 # +10 % sur 10 copies, avec ce passé : c'est trop peu
     e["trouves"][-1]["resultat"] = "+30% par copie, à 15% près (40 coins)"
-    assert bot.p.approuve("C" * 44) and "Sans la chance : environ +10%\n   <code>CCC" in tour()[0]
+    assert bot.p.approuve("C" * 44) and "Chances qu'il soit vraiment bon : 92%\n   <code>CCC" in tour()[0]
     assert "C a réussi son essai</b> : +10% par copie en moyenne, sur 10 copies" in bot.messages[1]
-    assert "attendre environ +10%" in bot.messages[1] and "/argent" in bot.messages[1]
+    assert "maintenant 92% de chances d'être vraiment bon" in bot.messages[1] and "/argent" in bot.messages[1]
     assert len(bot.messages) == 2 and not tour()        # dit une seule fois
     copies("C", 15, -.1, e["reel"])                     # mais il perd en vrai
     assert len(tour()) == 1 and noms() == ["A", "W"]
-    copies("A", 39, 1.0)
-    assert not tour()
-    copies("A", 40, 1.0)                                # ni perdant, ni assez bon : il laisse sa place
+    copies("A", 60, 6.0)
+    assert not tour()                                   # toujours pas convaincant, mais personne n'attend sa place
+    copies("A", 60, -4)
     assert len(tour()) == 1 and noms() == ["W"]
-    e["trouves"] += [dict(wallet=l * 44, nom=l, resultat="+9%", note=1, depuis=time.time() - age * jour)
-                     for l, age in (("D", 15), ("E", 13))]
+    e["trouves"] += [trouve("D", 9, 15), trouve("E", 9, 13)]
     e["reperes"] = {"E" * 44: {"signature": "s", "heure": time.time() - 9 * jour}, "Z" * 44: {"heure": 0}}
     tour()
     assert noms() == ["E", "W"] and list(e["reperes"]) == ["E" * 44]
@@ -662,7 +667,7 @@ def test_choisir_traders(bot, monkeypatch):
     assert not tour()                                   # son dernier trade a neuf jours
     e["reperes"]["E" * 44]["heure"] -= 6 * jour
     assert len(tour()) == 1 and noms() == ["W"]         # il ne trade plus
-    e["trouves"] += [dict(wallet="F" * 44, nom="F", resultat="+9%", note=1, essai=True, depuis=time.time() - 29 * jour)]
+    e["trouves"] += [trouve("F", 9, 29, essai=True)]
     e["reperes"]["F" * 44] = {"signature": "s", "heure": time.time()}
     copies("F", 4, 1.0)
     assert len(tour()) == 1 and noms() == ["F", "W"]
@@ -681,26 +686,62 @@ def test_choisir_traders(bot, monkeypatch):
     assert bot.annonce_traders().endswith(f" : {c.milliers(1234)}, prometteurs à revoir : 1).")
 
 
-def test_sans_la_chance(bot):
+def test_les_meilleurs_places(bot, monkeypatch):
+    """Les places vont à ceux qui ont le plus de chances d'être bons. Un trader conseillé qui s'endort laisse la sienne."""
+    monkeypatch.setattr(c, "TRADERS_MAX", 2)
+    e, resultat = bot.p.e, "+{}% par copie, à 15% près (60 coins)".format
+    e["selection"]["traders"] = [dict(wallet=l * 44, nom=l, resultat=resultat(n)) for l, n in (("M", 10), ("W", 25))]
+
+    def noms():
+        asyncio.run(bot.choisir_traders())
+        return "".join(sorted(w[0] for w in bot.traders))
+    assert noms() == "MW"
+    e["trouves"] = [dict(wallet="A" * 44, nom="A", resultat=resultat(11), depuis=time.time())]
+    assert noms() == "MW" and not e["trouves"][0].get("essai")  # à peine meilleur que M : il attend
+    bot.p.acheter("m1", "UN", "M" * 44, 10**6)
+    e["trouves"] += [dict(wallet="B" * 44, nom="B", resultat=resultat(20), depuis=time.time())]
+    assert noms() == "BW" and "M" * 44 in bot.wallets()  # nettement meilleur : il prend sa place, mais M sera suivi
+    assert noms() == "BW" and e["trouves"][1]["essai"]   # jusqu'à la vente du coin acheté comme lui
+    e["traders"]["B" * 44] = {"copies": 14, "gagnantes": 0, "gain": -1.0, "parts": -7.0, "carres": 6.0}
+    assert noms() == "AW" and bot.p.nom("B" * 44) == "B"  # A, qui attendait, a maintenant plus de chances que lui
+    assert [t["essai"] for t in e["trouves"]] == [True, False]
+
+    e["reperes"]["W" * 44] = {"signature": "s", "heure": time.time() - 15 * 86400}
+    assert noms() == "AW"                               # tout juste démarré : on ne sait pas s'il dort
+    bot.depart = 0
+    assert noms() == "AM" and noms() == "AM" and e["endormis"] == ["W" * 44]
+    liste = c.TRADERS.read_text()
+    monkeypatch.setattr(c, "TRADERS", bot.p.fichier.with_name("liste.json"))
+    c.TRADERS.write_text(json.dumps({**json.loads(liste), "date": time.time()}))
+    bot.p.sauver()
+    assert c.Portefeuille(bot.p.fichier).e["endormis"] == []  # une nouvelle liste : il a été revérifié
+
+
+def test_vraiment_bon(bot):
     """Le passé d'un trader et son essai comptent ensemble : un coup de chance ne suffit pas pour du vrai argent."""
     toto, passe = bot.p.e["selection"]["traders"][0], c.lire_resultat("+27% par copie, à 18% près (55 coins, très risqués)")
     assert passe == pytest.approx((55, 14.85, 40.45), rel=.001) and c.lire_resultat("+9%") == (0, 0, 0)
-    assert c.gain_attendu(0, 0, 0) == pytest.approx(-.12)                       # on ne sait rien de lui
-    assert c.gain_attendu(*passe) == pytest.approx(.037, abs=.001)
-    assert c.gain_attendu(10**6, 2 * 10**5, 5 * 10**5) == pytest.approx(.2, abs=.001)  # on sait tout
+    assert sum(c.NIVEAUX.values()) == pytest.approx(1)
+    assert c.chances(0, 0, 0) == pytest.approx(c.BONS, rel=.1)     # on ne sait rien de lui
+    assert c.chances(*passe) == pytest.approx(.56, abs=.01)
+    assert c.chances(55, 14.85, 100) < c.chances(*passe) < c.chances(110, 29.7, 80.9)  # moins régulier, puis mieux connu
+    assert c.chances(1000, 50, 300) > .98 and c.chances(1000, -50, 300) < .01          # on sait presque tout
+    assert c.chances(5000, 9000, 18000) == 1 and c.chances(5000, -4900, 4850) == 0
 
     def approuve(resultat, copies, somme):
         toto["resultat"] = resultat
         bot.p.e["traders"][W] = {"copies": copies, "parts": somme, "carres": copies / 2}
         return bot.p.approuve(W)
     bon, moyen = "+27% par copie, à 18% près (55 coins)", "+6% par copie, à 14% près (110 coins)"
-    assert approuve(bon, 10, .5) and not approuve(bon, 9, 5) and not approuve(bon, 10, -.1)
-    assert not approuve(moyen, 10, 3) and not approuve(moyen, 39, 8) and approuve(moyen, 39, 16)
-    bot.p.e["annonce"] = [0, [W], [W]]                  # déjà approuvé : il le reste tant qu'on peut en attendre un gain
-    assert approuve(moyen, 39, 8) and not approuve(moyen, 39, 2)
+    assert approuve(bon, 10, 2) and not approuve(bon, 9, 5) and not approuve(bon, 10, .5) and not approuve(bon, 10, -.1)
+    assert not approuve(moyen, 10, 3) and not approuve(moyen, 40, 8) and approuve(moyen, 40, 18)
+    bot.p.e["annonce"] = [0, [W], [W]]                  # déjà approuvé : il le reste tant qu'il garde de bonnes chances
+    assert approuve(bon, 10, .5) and not approuve(moyen, 40, 8)
     assert not bot.p.ecartes()
-    approuve(moyen, 40, 2)
-    assert bot.p.ecartes() == {W}                       # 40 copies sans convaincre
+    approuve(moyen, 14, -5)
+    assert not bot.p.ecartes()
+    approuve(moyen, 15, -5)
+    assert bot.p.ecartes() == {W}
 
 
 def test_mode(bot, monkeypatch, tmp_path):

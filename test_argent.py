@@ -658,7 +658,7 @@ def test_personne_de_prouve(banque, monkeypatch):
     fiche, reel = b.p.e["selection"]["traders"][0], b.p.e["reel"]
     del fiche["verifie"]
     texte, = ecrire(b, "/argent")
-    assert "garde ton argent" in texte and "10 copies, et de quoi espérer au moins +3% par copie" in texte
+    assert "garde ton argent" in texte and "au moins 10 copies, et 67% de chances d'être vraiment bon" in texte
     assert not c.CLE.exists() and not b.wallet and reel["etat"] == "eteint"
     fiche["verifie"] = True
     assert "Envoie des SOL" in ecrire(b, "/argent")[0] and reel["etat"] == "attente"

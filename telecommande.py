@@ -126,7 +126,7 @@ class Telecommande:
             await self.bot.dire(
                 "⏳ <b>Pas encore : garde ton argent.</b>\n"
                 "Aucun trader n'a prouvé qu'on gagne en le copiant. Je les essaie avec de l'argent fictif : il leur faut "
-                f"{c.COPIES_REEL} copies, et de quoi espérer au moins {c.GAIN_REEL:+.0%} par copie, sans la chance.\n"
+                f"au moins {c.COPIES_REEL} copies, et {c.CHANCE_REEL:.0%} de chances d'être vraiment bon.\n"
                 "Je t'écris dès que l'un d'eux y arrive.")
             return
         if not self.bot.wallet:

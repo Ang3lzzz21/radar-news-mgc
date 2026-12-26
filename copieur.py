@@ -16,6 +16,7 @@ import asyncio
 import html
 import http.client
 import json
+import math
 import os
 import re
 import sys
@@ -95,9 +96,9 @@ ALLER_RETOUR_MAX = 0.15  # perte maximale acceptée si on revendait aussitôt
 VENTE_MIN = 0.25         # les petites ventes du trader sont regroupées jusqu'à 25 %
 RESTE_MIN = 0.20         # on ne garde pas moins de 20 % d'une mise : les frais la mangeraient
 ESSAIS_SANS_ROUTE = 40   # revente impossible autant de fois de suite : perte totale
-ESSAI_TRADER = 15        # après ce nombre de copies, un trader dont on n'attend plus rien est écarté
-ESSAI_MAX = 40           # après ce nombre de copies, un trader toujours pas approuvé laisse sa place
-SOMMEIL_J = 14           # jours sans trade avant qu'un trader trouvé par le bot laisse sa place
+ESSAI_TRADER = 15        # après ce nombre de copies, un trader qui n'a presque plus de chances d'être bon est écarté
+SOMMEIL_J = 14           # jours sans trade avant qu'un trader laisse sa place
+AVANTAGE = 1.5           # pour prendre la place d'un autre, il faut avoir au moins tant de fois ses chances
 ESSAI_J, ESSAI_COPIES = 30, 5  # à l'essai depuis tant de jours avec moins de copies : on ne peut pas le copier
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
 PAUSE_VEILLE = 0.5       # secondes entre deux regards sur les comptes des traders
@@ -117,17 +118,17 @@ PERTE_JOUR_REELLE = 0.2  # part de son argent perdue dans la journée : on atten
 PERTE_REELLE_MAX = 0.5   # part de son argent perdue : on n'achète plus sans son accord
 FRAIS_MAX = 0.05         # frais de réseau acceptés, en part de la mise
 ORDRES_RATES = 3         # essais avant d'abandonner un achat
-COPIES_REEL, GAIN_REEL = 10, 0.03  # copies fictives, et gain attendu par copie, avant de suivre un trader pour de vrai
+COPIES_REEL, CHANCE_REEL = 10, 2 / 3  # copies fictives, et chances d'être bon, avant de suivre un trader pour de vrai
 
 RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de déplacer le repère
 
-# Choix des traders. Un beau résultat est toujours en partie de la chance : on part de ce que vaut d'habitude un trader
-# prometteur (gain moyen, et écart entre traders), et chaque copie connue rapproche l'estimation de ses résultats à lui.
-# Vérifié sur 353 traders et 60 000 copies : quand elle annonce -13 %, les 20 suivantes donnent -13 % ; -6 %, -6 %.
-NIVEAU_DEPART, NIVEAU_ECART = -0.12, 0.09
-ABANDON = -0.05          # gain attendu par copie : en dessous, il laisse sa place
+# Choix des traders. Un beau résultat est presque toujours de la chance : sur 5 300 gros traders de fomo et 230 000
+# copies refaites, la plupart font perdre 15 % ou plus par copie, et presque aucun n'arrive à zéro. On suppose donc
+# qu'un trader sur 2 000 est vraiment bon (+15 % par copie, à 10 % près), et chaque copie connue change ses chances.
+BONS = 1 / 2000
+CHANCE_ESSAI = 0.01      # chances d'être vraiment bon qu'il faut pour être essayé en argent fictif
 COUT_ORDRE = 0.03        # frais du pool, prix un peu moins bon et réseau, à chaque ordre
-ECART_ACHAT, ECART_VENTE = 0.05, 0.03  # supposés pour le premier tri, puis mesurés
+ECART_ACHAT, ECART_VENTE = 0.025, 0.02  # moyennes de 93 traders : pour le premier tri, avant de les mesurer
 
 RPC_URL = os.environ.get("SOLANA_RPC_URL", "").strip() or "https://api.mainnet-beta.solana.com"
 
@@ -275,16 +276,32 @@ def gain_copie(p, actuel=0.0, hausse=ECART_ACHAT, baisse=ECART_VENTE):
     return recu - 1
 
 
-def gain_attendu(copies, somme, carres):
-    """Gain par copie à attendre d'un trader, une fois la chance retirée, d'après ses copies passées : leur nombre,
-    la somme de leurs gains et celle de leurs carrés."""
-    variance = max(0.3, (carres - somme ** 2 / copies) / copies) if copies else 1
-    poids = 1 / NIVEAU_ECART ** 2
-    return (NIVEAU_DEPART * poids + somme / variance) / (poids + copies / variance)
+def niveaux():
+    """{gain moyen par copie : part des gros traders de fomo qui valent vraiment ça}"""
+    def cloche(centre, en_dessous, au_dessus):
+        parts = {n: math.exp(-((n - centre) / (en_dessous if n < centre else au_dessus)) ** 2 / 2)
+                 for n in range(-70, 61)}
+        return {n: part / sum(parts.values()) for n, part in parts.items()}
+    bons = cloche(15, 10, 10)
+    return {n / 100: (1 - BONS) * part + BONS * bons[n] for n, part in cloche(-15, 19, 4).items()}
+
+
+NIVEAUX = niveaux()
+
+
+def chances(copies, somme, carres):
+    """Chances qu'un trader soit vraiment bon, c'est-à-dire qu'on gagne en le copiant longtemps, d'après ses copies
+    passées : leur nombre, la somme de leurs gains et celle de leurs carrés."""
+    moyenne = somme / copies if copies else 0
+    # De combien ses gains varient : d'abord supposé d'après sa moyenne, puis mesuré de mieux en mieux.
+    variance = (carres - somme * moyenne + 20 * (0.26 + 0.17 * moyenne)) / (copies + 20)
+    moyenne = min(max(NIVEAUX), max(min(NIVEAUX), moyenne))
+    poids = {n: part * math.exp(-copies * (moyenne - n) ** 2 / (2 * variance)) for n, part in NIVEAUX.items()}
+    return sum(p for n, p in poids.items() if n > 0) / sum(poids.values())
 
 
 def lire_resultat(texte):
-    """« +27% par copie, à 18% près (55 coins) » : ce que `gain_attendu` veut savoir de ces copies."""
+    """« +27% par copie, à 18% près (55 coins) » : ce que `chances` veut savoir de ces copies."""
     m = re.match(r"([+-]\d+)% par copie, à (\d+)% près \((\d+) coins", texte)
     if not m:
         return 0, 0, 0
@@ -406,7 +423,7 @@ class Portefeuille:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except FileNotFoundError:
             self.e = {"capital": CAPITAL, "solde": CAPITAL, "positions": {}, "traders": {},
-                      "jour": aujourdhui(), "gain_jour": 0.0,
+                      "jour": jour(), "gain_jour": 0.0,
                       "reperes": {},      # dernière transaction traitée de chaque trader
                       "mouvement": False}  # un achat ou une vente depuis le dernier bilan
         # Chaque mode a ses traders, car leur retard n'est pas le même. Une liste plus récente que
@@ -427,7 +444,7 @@ class Portefeuille:
             s.setdefault("carres", s["parts"] ** 2)
         liste = json.loads(TRADERS.read_text(encoding="utf-8"))
         if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
-            self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]})
+            self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]}, endormis=[])
 
     def sauver(self):
         self.fichier.parent.mkdir(exist_ok=True)
@@ -440,9 +457,9 @@ class Portefeuille:
         return self.e["positions"]
 
     def nouveau_jour(self):
-        if self.e["jour"] == aujourdhui():
+        if self.e["jour"] == jour():
             return False
-        self.e["jour"], self.e["gain_jour"], self.e["reel"]["gain_jour"] = aujourdhui(), 0.0, 0.0
+        self.e["jour"], self.e["gain_jour"], self.e["reel"]["gain_jour"] = jour(), 0.0, 0.0
         self.sauver()
         return True
 
@@ -512,18 +529,17 @@ class Portefeuille:
         comptes = [compte["traders"].get(wallet, {}) for compte in (self.e, self.e["reel"])]
         return [sum(s.get(cle, 0) for s in comptes) for cle in ("copies", "parts", "carres")]
 
-    def attendu(self, wallet):
-        """Gain par copie à attendre de lui, d'après son passé, étudié avant de le suivre, et ses copies."""
+    def chances(self, wallet):
+        """Chances qu'il soit vraiment bon, d'après son passé, étudié avant de le suivre, et ses copies."""
         passe = next((t["resultat"] for t in self.e["selection"]["traders"] + self.e["trouves"]
                       if t["wallet"] == wallet), "")
-        return gain_attendu(*map(sum, zip(lire_resultat(passe), self.copies(wallet))))
+        return chances(*map(sum, zip(lire_resultat(passe), self.copies(wallet))))
 
     def ecartes(self):
-        """Ceux dont on n'attend plus rien, dont l'essai n'a pas suffi, ou dont les vraies copies perdent."""
+        """Ceux qui n'ont presque plus de chances d'être bons, ou dont les vraies copies perdent."""
         def fini(wallet):
             copies, reel = self.copies(wallet)[0], self.e["reel"]["traders"].get(wallet, {"copies": 0})
-            return (copies >= ESSAI_TRADER and self.attendu(wallet) < ABANDON
-                    or copies >= ESSAI_MAX and not self.approuve(wallet)
+            return (copies >= ESSAI_TRADER and self.chances(wallet) < CHANCE_ESSAI
                     or reel["copies"] >= ESSAI_TRADER and reel["parts"] <= 0)
         return {w for w in {*self.e["traders"], *self.e["reel"]["traders"]} if fini(w)}
 
@@ -531,10 +547,11 @@ class Portefeuille:
         """Assez sûr pour du vrai argent : étudié à fond, ou son essai confirme ce que son passé laissait espérer."""
         if any(t["wallet"] == wallet and t.get("verifie") for t in self.e["selection"]["traders"]):
             return True
-        # Une fois approuvé, il le reste tant qu'on peut en attendre un gain : sinon, il changerait sans cesse d'avis.
+        # Une fois approuvé, il le reste tant que ses chances ne baissent pas trop : sinon, le bot changerait sans
+        # cesse d'avis.
         deja = any(wallet in prouves for prouves in (self.e.get("annonce") or [])[2:])
         copies, somme, _ = self.copies(wallet)
-        return copies >= COPIES_REEL and somme > 0 and self.attendu(wallet) >= (0 if deja else GAIN_REEL)
+        return copies >= COPIES_REEL and somme > 0 and self.chances(wallet) >= CHANCE_REEL * (0.7 if deja else 1)
 
     def souple(self, wallet):
         return any(t["wallet"] == wallet and t.get("souple") for t in self.e["selection"]["traders"])
@@ -544,7 +561,8 @@ class Portefeuille:
         return self.e["selection"]["traders"] + [t for t in self.e["trouves"] if t.get("essai")]
 
     def nom(self, wallet):
-        return next((t["nom"] for t in self.fiches() if t["wallet"] == wallet), court(wallet))
+        return next((t["nom"] for t in self.e["selection"]["traders"] + self.e["trouves"] if t["wallet"] == wallet),
+                    court(wallet))
 
     def bilan(self, valeurs, reel=False):
         """`valeurs` : SOL qu'on recevrait en vendant chaque position maintenant."""
@@ -570,8 +588,8 @@ def empreinte():
     return [(f.name, f.stat().st_mtime_ns) for f in sorted(DOSSIER.glob("*.py")) + [TRADERS]]
 
 
-def aujourdhui():
-    return time.strftime("%Y-%m-%d", time.gmtime())
+def jour(decalage=0):
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() + decalage * 86400))
 
 
 def court(wallet):
@@ -603,7 +621,7 @@ def net(lamports, frais=FRAIS_ORDRE):
 class Copieur:
     def __init__(self, portefeuille):
         self.p = portefeuille
-        self.version = empreinte()
+        self.version, self.depart = empreinte(), time.time()
         self.traders = set()
         self.vues = OrderedDict()  # {(wallet, signature): tâche en cours, puis son résultat}
         self.comptes = {}   # {wallet: (heure, ses comptes en dollars)}
@@ -1160,10 +1178,16 @@ class Copieur:
         await self.bilan_du_jour()
 
     async def choisir_traders(self):
-        """Les traders conseillés, puis ceux que le bot a trouvés lui-même, dans la limite des places."""
-        e, manuels = self.p.e, wallets_manuels()
+        """Ceux qui ont le plus de chances d'être bons, parmi les conseillés et ceux que le bot a trouvés lui-même."""
+        e, manuels, avant = self.p.e, wallets_manuels(), self.p.e.get("annonce") or []
+        suivis = avant[1] if avant else []
         conseilles = {t["wallet"] for t in e["selection"]["traders"]}
         ecartes = self.p.ecartes()
+
+        def dort(w, depuis=0):
+            """Plus un seul trade depuis longtemps. Au démarrage, on l'ignore encore : il a pu trader pendant l'arrêt."""
+            dernier = max(depuis, e["reperes"].get(w, {}).get("heure", 0))
+            return bool(dernier) and time.time() - self.depart > 3600 and time.time() - dernier > SOMMEIL_J * 86400
 
         def garde(t):
             w = t["wallet"]
@@ -1171,20 +1195,23 @@ class Copieur:
                 return False
             if t.get("essai") and self.p.copies(w)[0] < ESSAI_COPIES and time.time() - t["depuis"] > ESSAI_J * 86400:
                 return False
-            return time.time() - max(t["depuis"], e["reperes"].get(w, {}).get("heure", 0)) < SOMMEIL_J * 86400
+            return not dort(w, t["depuis"])
 
         e["trouves"] = [t for t in e["trouves"] if garde(t)]
-        # Un trader à l'essai garde sa place : sinon, l'essai ne finirait jamais.
-        places = TRADERS_MAX - len(conseilles - ecartes) - sum(bool(t.get("essai")) for t in e["trouves"])
-        attente = sorted((t for t in e["trouves"] if not t.get("essai")), key=lambda t: -t["note"])
-        for t in attente[:max(0, places)]:
-            t.update(essai=True, depuis=time.time())
-        suivis = [t["wallet"] for t in self.p.fiches() if t["wallet"] not in ecartes]
-        self.traders = {*suivis, *manuels}
+        e["endormis"] = sorted(w for w in conseilles if w in e.get("endormis", []) or dort(w))
+
+        def rang(w):
+            return self.p.approuve(w), self.p.chances(w) * (AVANTAGE if w in suivis else 1)
+        possibles = conseilles - ecartes - {*e["endormis"]} | {t["wallet"] for t in e["trouves"]}
+        choisis = set(sorted(sorted(possibles), key=rang, reverse=True)[:TRADERS_MAX])
+        for t in e["trouves"]:
+            if t.get("essai", False) != (t["wallet"] in choisis):
+                t.update(essai=t["wallet"] in choisis, depuis=time.time())
+        self.traders = {*choisis, *manuels}
         # Un trader repris plus tard ne doit pas nous faire relire des mois de transactions.
         e["reperes"] = {w: r for w, r in e["reperes"].items() if w in self.wallets()}
         prouves = sorted(filter(self.p.approuve, self.traders))
-        annonce, avant = [e["selection"]["date"], sorted(self.traders), prouves], e.get("annonce") or []
+        annonce = [e["selection"]["date"], sorted(self.traders), prouves]
         if annonce != avant:
             await self.dire(self.annonce_traders())
             for w in prouves:
@@ -1197,8 +1224,8 @@ class Copieur:
     def annonce_reussite(self, wallet):
         copies, somme, _ = self.p.copies(wallet)
         return (f"✅ <b>{radar.esc(self.p.nom(wallet))} a réussi son essai</b> : {somme / copies:+.0%} par copie "
-                f"en moyenne, sur {copies} copies fictives. Sans la chance, on peut en attendre environ "
-                f"{self.p.attendu(wallet):+.0%}.\n" + (
+                f"en moyenne, sur {copies} copies fictives. Il a maintenant {self.p.chances(wallet):.0%} de chances "
+                "d'être vraiment bon.\n" + (
                     "Je le copie maintenant avec ton argent. /stop pour arrêter."
                     if self.p.e["reel"]["etat"] == "actif" else
                     "C'est bon signe, pas une garantie : la suite est souvent moins bonne que l'essai.\n"
@@ -1206,17 +1233,17 @@ class Copieur:
 
     def annonce_traders(self):
         lignes = []
-        for t in self.p.fiches():
+        for t in sorted(self.p.fiches(), key=lambda t: -self.p.chances(t["wallet"])):
             if t["wallet"] in self.traders:
                 lignes.append(f"• <b>{radar.esc(t['nom'])}</b> : {t['resultat']}\n"
-                              f"   Sans la chance : environ {self.p.attendu(t['wallet']):+.0%}" + (
+                              f"   Chances qu'il soit vraiment bon : {self.p.chances(t['wallet']):.0%}" + (
                     f"\n   🧪 à l'essai en argent fictif ({self.p.copies(t['wallet'])[0]} copies sur {COPIES_REEL} au moins)"
                     if not self.p.approuve(t["wallet"]) else
                     "\n   💰 copié avec ton argent" if self.p.e["reel"]["etat"] == "actif" else "")
                     + f"\n   <code>{t['wallet']}</code>")
         if any("🧪" in ligne for ligne in lignes):
-            lignes.append("« Sans la chance » : ce qu'on peut attendre de leurs prochaines copies. L'essai est réussi si "
-                          f"c'est encore {GAIN_REEL:+.0%} ou plus après {COPIES_REEL} copies.")
+            lignes.append("« Vraiment bon » : on gagnerait en le copiant longtemps. Un beau début est souvent de la "
+                          f"chance. L'essai est réussi à {CHANCE_REEL:.0%}, après {COPIES_REEL} copies au moins.")
         lignes += [f"• <code>{w}</code> (ajouté par toi, non vérifié)" for w in sorted(wallets_manuels())[:20]]
         etudies = f"déjà étudiés : {milliers(self.chercheur.e['etudies'])}" if self.chercheur else ""
         if self.chercheur and self.chercheur.e["espoirs"]:

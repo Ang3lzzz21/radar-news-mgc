@@ -20,7 +20,7 @@ class Chaine:
         self.lus, self.demandes, self.pannes, self.pauses = [], [], [], []
         self.fois, self.apres, self.sortie, self.coins, self.delai = [2.0], [1.0], 1.0, 40, 3600
         self.createur, self.invendus, self.actuel, self.liquidite, self.bruit, self.age = "x", 0, 9.0, 1e6, 0, 3
-        self.txs, self.fomo, self.monnaie, self.pas, self.mise = {}, [], USDC, 1, 100
+        self.txs, self.fomo, self.monnaie, self.pas = {}, [], USDC, 1
         self.offre, self.offres_lues, self.inconnu = [20_000], [], ""  # chaque coin s'achète 1 $ : 20 000 $ en tout
         self.virements = 0                              # mouvements de dollars qui ne sont pas des trades
         self.ailleurs = 0                               # un coin sur tant est revendu dans une autre application, en SOL
@@ -29,6 +29,7 @@ class Chaine:
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
         monkeypatch.setattr(h, "CANDIDATS", tmp_path / "candidats.txt")
+        monkeypatch.setattr(h, "DEJA_LUS", tmp_path / "deja_lus.txt")
         self.avance, heure = 0, time.time
         monkeypatch.setattr(h.time, "sleep", self.dormir)
         monkeypatch.setattr(h.time, "time", lambda: heure() + self.avance)
@@ -76,8 +77,8 @@ class Chaine:
             mint, heure, bloc, fois = f"T{i:03}" + "y" * 40, debut + i * JOUR * self.pas, 10**6 * (i + 1), self.fois[i % len(self.fois)]
             arrivee, self.achats[mint] = bloc + round(5 / h.BLOC), heure
             for nom, t, x, dollars, unites, prix, suite in (
-                    ("achat", heure, bloc, self.mise, self.mise * 10**6, 1e-6, self.apres[i % len(self.apres)]),
-                    ("vente", heure + self.delai, bloc + 5000, -self.mise * fois, -self.mise * 10**6, 1e-6 * fois,
+                    ("achat", heure, bloc, 100, 10**8, 1e-6, self.apres[i % len(self.apres)]),
+                    ("vente", heure + self.delai, bloc + 5000, -100 * fois, -10**8, 1e-6 * fois,
                      self.sortie)):
                 if nom == "vente" and i < self.invendus:
                     continue
@@ -140,8 +141,8 @@ def x(chaine, tmp_path):
 
 
 def test_etudier(chaine, x):
-    bon, texte, note = x.etudier(BON)
-    assert (bon, texte) == (True, "+88% par copie, à 0% près (40 coins)") and note == pytest.approx(.88, abs=.01)
+    bon, texte, chance = x.etudier(BON)
+    assert (bon, texte) == (True, "+88% par copie, à 0% près (40 coins)") and chance > .99
     assert len(chaine.lus) == 80 and chaine.demandes.count("getBlock") == 2 * 2 * h.ESSAIS_PRIX  # un bloc sur deux est sauté
     chaine.apres, chaine.sortie = [1.1], .8               # vrais prix : 10 % plus cher, puis 20 % moins cher
     assert x.etudier(BON)[:2] == (True, "+37% par copie, à 0% près (40 coins)")
@@ -175,13 +176,12 @@ def test_ecarter_vite(chaine, x):
         vars(chaine).update(depart)
         assert not bon and chaine.demandes.count("getBlock") <= 2 * h.SUIVI[1]
         return texte, len(chaine.lus)
-    assert etudier(fois=[.9]) == ("-22% par copie, à 0% près (10 coins)", 20)
-    assert etudier(fois=[1.5] * 28 + [.9] * 12) == ("-22% par copie, à 0% près (10 coins)", 20)  # il ne gagne plus
-    assert etudier(fois=[.6] * 20 + [2.5] * 20)[0].startswith("+35% par copie")                  # une bonne période
-    assert etudier(fois=[1.1] * 39 + [90.0])[0].startswith("+1% par copie")                      # un coup de chance
-    assert etudier(fois=[1.1])[0].startswith("-4%")                                              # mangé par les frais
+    assert etudier(fois=[.9]) == ("-19% par copie, à 0% près (10 coins)", 20)
+    assert etudier(fois=[1.5] * 28 + [.9] * 12) == ("-19% par copie, à 0% près (10 coins)", 20)  # il ne gagne plus
+    assert etudier(fois=[.8] * 39 + [90.0]) == ("-17% par copie, à 19% près (20 coins)", 40)     # un coup de chance
+    assert etudier(fois=[.6, 1.6])[0].startswith("-1% par copie")                                # trop peu
+    assert etudier(fois=[1.1])[0].startswith("-1%")                                              # mangé par les frais
     assert etudier(coins=15) == ("trop peu de trades (30)", 0)
-    assert etudier(coins=24) == ("trop peu de coins gardés assez longtemps (24)", 48)
     assert etudier(age=11) == ("il ne trade plus", 0)
     assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
     assert etudier(coins=600, pas=.01) == ("trop rapide pour être copié", 0)
@@ -193,10 +193,12 @@ def test_abandon(chaine, x):
         chaine.fois = list(fois)
         return int(x.etudier(BON)[1].split("(")[1].split()[0])
     chaine.coins = 170
-    assert coins_lus(2.0) == 170 and coins_lus(.9) == 10
-    assert coins_lus(.35, .35, .35, 3.2) == 40          # un coin sur quatre triple : il perd un peu
-    assert coins_lus(.4, .4, .4, 3.4) == 80             # il gagne trop peu
-    assert coins_lus(.6, .6, .6, 3.4) == 170
+    assert coins_lus(2.0) == 170 and coins_lus(.9) == 10 and coins_lus(1.05) == 40
+    assert coins_lus(.35, .35, .35, 3.2) == 10          # un coin sur quatre triple : il perd quand même
+    assert coins_lus(*[.8] * 160, *[1.5] * 10) == 40    # ses dix derniers coins étaient bons, pas les autres
+    assert coins_lus(*[.8] * 150, *[1.5] * 20) == 80
+    assert coins_lus(.6, 1.6) == 170 and not x.etudier(BON)[0]  # il ne gagne rien, mais il fallait le vérifier
+    assert coins_lus(.6, 1.8) == 170 and x.etudier(BON)[0]
 
 
 def test_trader_lent(chaine, x):
@@ -233,7 +235,7 @@ def test_ventes_ailleurs(chaine, x):
     assert len(chaine.lus) == 80 + h.SONDAGE[1]
     assert chaine.demandes.count("getSignaturesForAddress") == 2 + 10 + 2 * h.ESSAIS_PRIX
     chaine.fois, chaine.actuel = [.5], 9.0              # il revend à perte des coins qui ont remonté sans lui
-    assert x.etudier(BON)[:2] == (False, "-57% par copie, à 0% près (11 coins)")
+    assert x.etudier(BON)[:2] == (False, "-55% par copie, à 0% près (11 coins)")
 
 
 def test_trades_recents(chaine, x):
@@ -241,7 +243,7 @@ def test_trades_recents(chaine, x):
     chaine.age, chaine.pas = 0, 1 / 24                  # un coin par heure, jusqu'à maintenant
     chaine.coins, chaine.fois, chaine.actuel = 24 * 38, [.9], .9
     chaine.lus.clear()
-    assert x.etudier(BON)[1] == "-22% par copie, à 0% près (10 coins)" and len(chaine.lus) < 30
+    assert x.etudier(BON)[1] == "-19% par copie, à 0% près (10 coins)" and len(chaine.lus) < 30
     chaine.fois, chaine.delai = [2.0], 2                # il revend presque tout avant que notre copie n'arrive
     chaine.lus.clear()
     assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 150
@@ -250,7 +252,8 @@ def test_trades_recents(chaine, x):
 def test_gros_coins(chaine, x):
     """Le bot n'achète pas les coins déjà gros : l'étude ne compte pas ceux que le trader a achetés à ce moment-là."""
     chaine.fois, chaine.offre = [2.0, .5], [50_000, 200_000]                                     # il perd sur les gros
-    assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (20)")
+    chaine.coins = 28
+    assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (14)")
     chaine.coins = 80
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
     chaine.inconnu = "T041" + "y" * 40                  # sans information, on le garde
@@ -261,16 +264,10 @@ def test_gros_coins(chaine, x):
 def test_coins_montes_trop_vite(chaine, x):
     """Le bot les refuse : l'étude ne les compte pas non plus."""
     chaine.fois, chaine.vite = [.5, 2.0], 2                                                        # il perd sur ceux-là
-    assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (20)")
+    chaine.coins = 28
+    assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (14)")
     chaine.coins = 80
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
-
-
-def test_petites_mises(chaine, x):
-    chaine.mise = 40
-    assert x.etudier(BON)[:2] == (False, "il mise trop peu (40 $ par achat)") and len(chaine.lus) == 20
-    chaine.mise = 60
-    assert x.etudier(BON)[0]
 
 
 def test_coins_non_vendus(chaine, x):
@@ -278,7 +275,7 @@ def test_coins_non_vendus(chaine, x):
     chaine.invendus, chaine.actuel, chaine.pas = 20, 3.0, .6  # 3 $ = trois fois le prix d'achat
     assert x.etudier(BON)[:2] == (True, "+135% par copie, à 12% près (40 coins)")
     chaine.liquidite = 100
-    assert x.etudier(BON)[1] == "-13% par copie, à 23% près (40 coins)"
+    assert x.etudier(BON)[1] == "-10% par copie, à 24% près (40 coins)"
     chaine.liquidite, chaine.invendus, chaine.age, chaine.pas = 1e6, 0, -10, 1
     assert x.etudier(BON)[1].endswith("(29 coins)")
 
@@ -290,8 +287,8 @@ def test_coins_gardes_longtemps(chaine, x):
         ventes = [(debut + j * JOUR, part, 1e-6 * fois) for j, part, fois in ventes]
         return round(x.gains([{"mint": "T001" + "y" * 40, "debut": debut, "prix": 1e-6, "ventes": ventes,
                                "fin": ventes[-1][0] if ventes and ventes[-1][1] == 1 else None}])[0], 2)
-    assert gain(60, (29, 1, 3.0)) == gain(20) == 1.61
-    assert gain(60, (31, 1, 3.0)) == gain(60) == gain(20, actuel=1.0) == -.13
+    assert gain(60, (29, 1, 3.0)) == gain(20) == 1.7
+    assert gain(60, (31, 1, 3.0)) == gain(60) == gain(20, actuel=1.0) == -.1
     assert gain(60, (29, 1, 5.0)) == gain(20, actuel=5.0) == 2                 # vendu dès que la copie vaut trois fois sa mise
     assert gain(60, (31, 1, .5)) == gain(60, actuel=.5) == gain(20, actuel=.5)
     assert gain(60, (10, .5, 3.0), (31, 1, 5.0)) == gain(60, (10, .5, 3.0)) == gain(20, actuel=2.0)
@@ -346,8 +343,8 @@ def test_qui_etudier(chaine, x, monkeypatch, capsys):
     assert x.suivant() == (BON, "toto")
     fiche = x.tour()
     assert (fiche["wallet"], fiche["nom"]) == (BON, "toto") and "+88%" in fiche["resultat"]
-    assert c.lire_resultat(fiche["resultat"])[:2] == pytest.approx((40, 40 * .88)) and c.gain_attendu(
-        *c.lire_resultat(h.texte([.5, -.4, 2, -.1] * 10))) == pytest.approx(c.gain_attendu(40, 20, 44.2), abs=.003)
+    assert c.lire_resultat(fiche["resultat"])[:2] == pytest.approx((40, 40 * .88)) and c.chances(
+        *c.lire_resultat(h.texte([.5, -.4, .8, -.1] * 10))) == pytest.approx(c.chances(40, 8, 10.6), abs=.05)
     chaine.fois = [.9]
     assert x.suivant() == (NUL, NUL) and x.tour() is None
     assert "✅ toto" in (journal := capsys.readouterr().out) and "❌ NNNN" in journal
@@ -370,15 +367,33 @@ def test_qui_etudier(chaine, x, monkeypatch, capsys):
         x.suivant()
 
 
+def test_deja_lus(chaine, x):
+    """Inutile de relire trop tôt les wallets étudiés ailleurs, sauf ceux que la liste de départ demande pour plus tard."""
+    for i, w in enumerate("PRV"):
+        chaine.txs[f"f{i}"] = chaine.tx(f"f{i}", w * 44, "M" * 44, time.time(), 1, 500, 5 * 10**8, 1e-6, solde=5000)
+    chaine.fomo = [{"signature": f"f{i}", "err": None} for i in range(3)]
+    h.CANDIDATS.write_text(f"{BON} toto {c.jour(1)}\n{NUL} titi {c.jour()}\n")
+    h.DEJA_LUS.write_text(f"{c.jour(-3)}\n{'P' * 8} {'R' * 8}\n")
+    x = h.Chercheur(x.fichier)
+    assert x.candidats() == [(NUL, "titi")] and x.suivant() == (NUL, "titi")
+    x.e["vus"][NUL[:12]] = time.time() / JOUR
+    assert x.suivant()[0] == "V" * 44 and x.e["file"] == []
+    h.CANDIDATS.write_text(f"{BON} toto {c.jour()}\n")  # le jour venu
+    assert x.suivant() == (BON, "toto")
+    for texte in "", f"{c.jour(-h.REVOIR_J)}\n{'P' * 8}\n":  # fichier vide, ou études trop anciennes
+        h.DEJA_LUS.write_text(texte)
+        assert h.Chercheur(x.fichier).lus == set()
+
+
 def test_prometteur(chaine, x, capsys):
     """Un trader refusé qui a l'air bon, mais avec trop peu de coins, est revu dix jours plus tard."""
     h.CANDIDATS.write_text(f"{BON} toto\n{NUL}")
     x.fichier.write_text('{"vus": {}, "file": [], "etudies": 0}')  # écrit par une version plus ancienne
     x = h.Chercheur(x.fichier)
-    chaine.coins, chaine.fois = 22, [4.0, .5, 1.5]
-    assert x.etudier(BON)[1] == "trop peu de coins gardés assez longtemps (22)"
-    assert x.tour() is None and "❌ toto : trop peu de coins gardés assez longtemps (22). Prometteur" in capsys.readouterr().out
-    chaine.fois = [1.5, .5]                             # celui-ci perd un peu : aucun espoir
+    chaine.pas, chaine.offre, chaine.coins, chaine.fois = 1, [20_000, 200_000], 28, [2.0, 9.0, 1.2, 9.0]
+    assert x.etudier(BON)[1] == "trop peu de coins gardés assez longtemps (14)"
+    assert x.tour() is None and "❌ toto : trop peu de coins gardés assez longtemps (14). Prometteur" in capsys.readouterr().out
+    chaine.fois = [1.5, 9.0, .5, 9.0]                   # celui-ci perd un peu : aucun espoir
     assert x.suivant() == (NUL, NUL) and x.tour() is None and list(x.e["espoirs"]) == [BON]
     assert "Prometteur" not in capsys.readouterr().out
 
@@ -389,7 +404,7 @@ def test_prometteur(chaine, x, capsys):
     x.sauver()
     x = h.Chercheur(x.fichier)
     assert x.suivant() == (BON, "toto")
-    chaine.coins, chaine.fois = 26, [4.0, .5, 1.5]
+    chaine.coins, chaine.fois = 32, [2.0, 9.0, 1.2, 9.0]
     assert x.tour()["nom"] == "toto" and x.e["espoirs"] == {}
     x.e["espoirs"][BON] = [0, "toto"]                   # revu, et décevant cette fois
     chaine.fois = [.9]
