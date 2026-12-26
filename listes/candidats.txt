@@ -1,10 +1,7 @@
 # Traders prometteurs, du meilleur au moins bon : le bot commence par eux. Avec une date : il a déjà été lu en entier,
 # et il faut attendre qu'il ait fait de nouveaux trades.
-APajqY2qKxsBPM6PdHVZBcRfdiEPdbYejQk1EU4ELhJ APaj…ELhJ
-5BnJEn7pDS13njFPTBgyuHKQ8Pgb9vcV8oGdGEJ9jRQ5 ituyers
 DvQVZh8V8mfr1q7SwuwmWWN63bXMMGwQtzWwQ44sQpH4 DvQV…QpH4
 FqtwC4VttBkLLA2JAfkwL2gKczNFFok68EnXC77dWv8q Fqtw…Wv8q
-6WZS98Tnsa9N6ZRbwrGradWcpnngzbEqM8jkYUwikLh2 6WZS…kLh2
 HXmsDNKdtBtmzVLpSv2atr9gdsbyfbniAD1b4wQRThQY HXms…ThQY
 Fa182VXViFikm5oaojmuBoezxuSWL5Z5VhQk7SiLRieu Fa18…Rieu
 GMEsS8xHu6U5wUoToNED2AciNEuhswvD57DhJ3rdQ6f6 GMEs…Q6f6
