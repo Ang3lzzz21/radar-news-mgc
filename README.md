@@ -138,19 +138,19 @@ Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coi
 | Dgv3…tJKT | 83 | +17 % (entre +5 % et +29 %) | 57 % | 69 % |
 | miloshquant | 55 | +27 % (entre +9 % et +45 %) | 45 % | 56 % |
 | AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | 61 % | 23 % |
+| xGCX…Xmkg | 45 | +24 % (entre +4 % et +44 %) | 53 % | 18 % |
 | 6K9g…EUDu | 27 | +24 % (entre +5 % et +43 %) | 70 % | 17 % |
 | ALxK…yK19 | 98 | +7 % (entre −2 % et +16 %) | 41 % | 12 % |
 | AloneEarly | 36 | +13 % (entre −6 % et +32 %) | 50 % | 2 % |
 | BaaF…gKoG | 32 | +17 % (entre −7 % et +40 %) | 34 % | 2 % |
 | HSvv…Exmq | 31 | +10 % (entre −5 % et +25 %) | 42 % | 2 % |
 | CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | 34 % | 2 % |
-| Fqtw…Wv8q | 12 | +22 % (entre −2 % et +47 %) | 50 % | 1 % |
 
 **Ne regardez que la dernière colonne.** En choisissant les meilleurs parmi des milliers, on choisit surtout les plus chanceux : leurs gains passés sont trop beaux. « Vraiment bon » veut dire qu'on gagnerait en le copiant longtemps. C'est très rare : copier un gros trader de fomo pris au hasard fait perdre 20 % par copie en moyenne (5 300 traders et 230 000 copies relus), et le bot suppose qu'un sur deux mille est vraiment bon. Chaque copie connue fait ensuite monter ou descendre ses chances à lui.
 
 Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai quand, après au moins 10 copies fictives, il gagne et a au moins deux chances sur trois d'être vraiment bon.
 
-Attention à Dgv3…tJKT, AKzv…jgjZ et 6K9g…EUDu : ils achètent souvent les mêmes coins, dont quelques wallets détiennent la moitié au départ, et qui finissent presque tous à zéro. Pour eux seuls, le copieur accepte cette concentration.
+Attention à Dgv3…tJKT, AKzv…jgjZ, xGCX…Xmkg et 6K9g…EUDu : ils achètent souvent les mêmes coins, dont quelques wallets détiennent la moitié au départ, et qui finissent presque tous à zéro. Pour eux seuls, le copieur accepte cette concentration.
 
 Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, le bot en fait deux copies fictives, et chacune est vendue quand le sien vend. Avec du vrai argent, il n'achète jamais deux fois le même coin en même temps.
 
