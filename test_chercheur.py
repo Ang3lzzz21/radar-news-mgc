@@ -21,6 +21,7 @@ class Chaine:
         self.fois, self.apres, self.sortie, self.coins, self.delai = [2.0], [1.0], 1.0, 40, 3600
         self.createur, self.invendus, self.actuel, self.liquidite, self.bruit, self.age = "x", 0, 9.0, 1e6, 0, 3
         self.txs, self.fomo, self.monnaie, self.pas = {}, [], USDC, 1
+        self.offre, self.offres_lues, self.inconnu = [20_000], [], ""  # chaque coin s'achète 1 $ : 20 000 $ en tout
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -35,8 +36,9 @@ class Chaine:
 
     def jupiter(self, chemin, query):
         assert chemin == "/tokens/v2/search"
-        return [{"id": m, "dev": self.createur, "usdPrice": self.actuel, "decimals": 6, "liquidity": self.liquidite}
-                for m in query.split(",")]
+        self.offres_lues.append(query.count(",") + 1)
+        return [{"id": m, "dev": self.createur, "usdPrice": self.actuel, "decimals": 6, "liquidity": self.liquidite,
+                 "circSupply": self.offre[int(m[1:4]) % len(self.offre)]} for m in query.split(",") if m != self.inconnu]
 
     def tx(self, signature, wallet, mint, heure, bloc, dollars, unites, prix, monnaie=USDC, solde=0):
         """Échange dans un marché dont les réserves donnent `prix` (en dollars par unité) après coup."""
@@ -188,6 +190,17 @@ def test_trades_recents(chaine, x):
     chaine.fois, chaine.delai = [2.0], 2                # il revend presque tout avant que notre copie n'arrive
     chaine.lus.clear()
     assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 150
+
+
+def test_gros_coins(chaine, x):
+    """Le bot n'achète pas les coins déjà gros : l'étude ne compte pas ceux que le trader a achetés à ce moment-là."""
+    chaine.fois, chaine.offre = [2.0, .5], [50_000, 200_000]                                     # il perd sur les gros
+    assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (20)")
+    chaine.coins = 80
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+    chaine.inconnu = "T041" + "y" * 40                  # sans information, on le garde
+    assert h.Chercheur(x.fichier).etudier(BON)[1].endswith("(41 coins)")
+    assert max(chaine.offres_lues) <= 100
 
 
 def test_coins_non_vendus(chaine, x):

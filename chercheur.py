@@ -102,6 +102,7 @@ class Chercheur:
         self.lectures = {}  # {méthode: heure de la dernière lecture}
         self.echecs = {}    # {wallet: études interrompues par une panne}
         self.sol = (0, 0)   # (heure, dollars pour un SOL)
+        self.offres = {}    # {mint: nombre d'unités qui existent}
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -202,11 +203,17 @@ class Chercheur:
         return [c.gain_copie(p, actuels.get(p["mint"], 0), **ecarts) for p in positions]
 
     def copiables(self, trades):
-        """Ses coins, du plus ancien au plus récent, sans ceux qu'il revend avant que notre copie n'arrive."""
+        """Ses coins, du plus ancien au plus récent, sans ceux que le bot n'aurait pas copiés : déjà trop gros à son
+        achat, ou revendus avant que notre copie n'arrive."""
         limite = time.time() - RECENT_J * 86400
-        return sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
-                       and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
-                      key=lambda p: p["debut"])
+        positions = sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
+                            and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
+                           key=lambda p: p["debut"])
+        inconnus = [p["mint"] for p in positions if p["mint"] not in self.offres]
+        self.offres.update(dict.fromkeys(inconnus, 0))
+        for fiches in c.par_paquets("/tokens/v2/search", "query", inconnus, 100):
+            self.offres.update((t["id"], (t.get("circSupply") or 0) * 10 ** t["decimals"]) for t in fiches)
+        return [p for p in positions if p["prix"] * self.offres[p["mint"]] <= c.CAP_MAX]
 
     def utiles(self, signatures, trades):
         """La moitié des transactions d'un wallet ne sont pas des trades : publicités, cadeaux, transferts. S'il paie

@@ -78,6 +78,7 @@ POSITIONS_MAX = reglage("COPIEUR_POSITIONS_MAX", 30)
 PERTE_JOUR_MAX = reglage("COPIEUR_PERTE_JOUR_MAX", 0.5)  # SOL : plus d'achat au-delà
 NB_TRADERS = reglage("COPIEUR_NB_TRADERS", 5)
 LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_MIN", 4000.0)  # USD
+CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
 DUREE_MAX_J = reglage("COPIEUR_DUREE_MAX_J", 30.0)    # jours : au-delà, on vend même s'il garde
@@ -327,6 +328,8 @@ def refus_token(t):
     """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus."""
     audit, liquidite = t.get("audit") or {}, t.get("liquidity") or 0
     gros, createur = audit.get("topHoldersPercentage"), audit.get("devBalancePercentage") or 0
+    if (t.get("mcap") or 0) > CAP_MAX:
+        return f"coin déjà trop gros ({milliers(t['mcap'])} $)"
     if liquidite < LIQUIDITE_MIN:
         return f"liquidité trop faible ({milliers(liquidite)} $)"
     if audit.get("isSus"):

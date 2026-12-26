@@ -140,6 +140,7 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 Pour le mode rapide, le vrai prix cinq secondes après lui a été relevé sur la blockchain pour ses derniers coins, puis l'écart appliqué à tous.
 
+- **Les petits coins seulement.** Sur 9 400 achats de 97 gagnants de fomo, copier leurs coins de moins de 30 000 $ aurait rapporté 5 % en moyenne, et copier ceux de plus de 100 000 $ aurait fait perdre 17 %. Même chez les meilleurs, les gros coins n'ont rien rapporté : le copieur n'en achète pas.
 - **La vitesse compte.** Les bons traders sont suivis par d'autres bots : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 %. Le copieur refuse un achat si le prix a pris plus de 15 %.
 - **Un bon trader ne le reste pas toujours.** 0xx_Hammy a été copié au tout début, puis retiré le 26 décembre 2026 : depuis la fin septembre, le prix prend environ 30 % dans les cinq secondes après lui, et la plupart des copies perdraient.
 - **Ce n'est pas une preuve.** Ce trader a été choisi parce qu'il vient de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. L'argent fictif sert à vérifier sur ses **nouveaux** trades, sans rien risquer.
@@ -159,7 +160,7 @@ Les traders copiables sont rares : 1 sur les 97 étudiés à la main. Il peut do
 
 ### Fonctionnement
 
-- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (4 000 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
+- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 4 000 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
 - **Vente** : quand il vend, et dans la même proportion. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
 - **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose.
 

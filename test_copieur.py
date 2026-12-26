@@ -70,6 +70,8 @@ def test_refus_token():
     assert c.refus_token(BON) == ""
     assert c.refus_token({})
     assert c.refus_token({**BON, "liquidity": 100})
+    assert c.refus_token({**BON, "mcap": 99_000}) == ""
+    assert c.refus_token({**BON, "mcap": 250_000}) == "coin déjà trop gros (250 000 $)"
     for k, valeur in [("mintAuthorityDisabled", None), ("freezeAuthorityDisabled", False),
                       ("isSus", True), ("topHoldersPercentage", 80),
                       ("topHoldersPercentage", None), ("devBalancePercentage", 46)]:
