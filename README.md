@@ -112,44 +112,76 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 - Le fichier `etat/canal.json` garde la liste des alertes déjà envoyées. Le scanner le met à jour lui-même.
 - Ce scanner ne donne aucun conseil d'investissement.
 
-## Copieur de meme coins (argent fictif)
+## Copieur de meme coins
 
-`copieur.py` suit des traders de l'application **fomo** et copie leurs achats et leurs ventes de meme coins, **en argent fictif**, au prix réel du moment. Il n'envoie aucune transaction et ne demande **aucune clé privée** : ne donnez jamais la vôtre.
+`copieur.py` suit des traders de l'application **fomo** et copie leurs achats et leurs ventes de meme coins, au prix réel du moment. Il commence **en argent fictif** : le vrai argent reste éteint tant que vous ne l'allumez pas. Il ne demande **jamais** la clé privée d'un wallet : ne donnez jamais la vôtre.
 
 ### Deux façons de le faire tourner
 
 | | Rapide : petit serveur | Gratuit : GitHub Actions |
 |---|---|---|
-| Copie le trader après | environ 2 secondes | environ 25 minutes |
+| Copie le trader après | 2 à 4 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
-| Traders copiés | miloshquant et 0xx_Hammy | miloshquant |
-| Achats | environ 4 par semaine | environ 1 par semaine |
+| Trader copié au départ | miloshquant | miloshquant |
+| Achats au départ | environ 2 par semaine | environ 1 par semaine |
+| Cherche d'autres traders tout seul | oui, jour et nuit | non |
+| Vrai argent | possible (sur le petit serveur seulement) | non |
 
 Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en double.
 
 ### Qui il suit
 
-97 traders ont été étudiés en détail, parmi 1 455 gagnants de fomo (vous pouvez voir leurs profils dans l'application). Voici ce que le copieur aurait gagné avec eux en 2026, avec 3 % de frais par ordre :
+97 traders ont été étudiés en détail, parmi 1 455 gagnants de fomo (vous pouvez voir leurs profils dans l'application). Un seul passe tous les contrôles : miloshquant. Voici ce que le copieur aurait gagné avec lui en 2026, avec 3 % de frais par ordre :
 
-| Trader copié | Coins | Gain moyen par copie | Copies gagnantes |
+| miloshquant copié | Coins | Gain moyen par copie | Copies gagnantes |
 |---|---|---|---|
-| miloshquant, rapide | 75 | +50 % | 55 % |
-| 0xx_Hammy, rapide | 246 | +29 % | 43 % |
-| miloshquant, gratuit | 41 | +40 % | 61 % |
+| en mode rapide | 75 | +41 % (entre +12 % et +70 %) | 47 % |
+| en mode gratuit | 41 | +40 % (entre +12 % et +68 %) | 61 % |
 
-Pour le mode rapide, les vrais prix cinq secondes après leurs trades ont été relevés sur la blockchain pour 21 et 36 coins tirés au sort, puis les écarts appliqués à tous leurs coins. Avec 25 minutes de retard, copier 0xx_Hammy ne rapporte presque plus rien.
+Pour le mode rapide, le vrai prix cinq secondes après lui a été relevé sur la blockchain pour ses derniers coins, puis l'écart appliqué à tous.
 
-- **La vitesse compte.** Les bons traders sont suivis : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 % : même un bot rapide arrive trop tard. Le copieur refuse un achat si le prix a pris plus de 15 %.
-- **Ce n'est pas une preuve.** Ces traders ont été choisis parce qu'ils viennent de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. Le copieur sert à vérifier sur leurs **nouveaux** trades, sans risquer d'argent.
+- **La vitesse compte.** Les bons traders sont suivis par d'autres bots : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 %. Le copieur refuse un achat si le prix a pris plus de 15 %.
+- **Un bon trader ne le reste pas toujours.** 0xx_Hammy a été copié au tout début, puis retiré le 26 décembre 2026 : depuis la fin septembre, le prix prend environ 30 % dans les cinq secondes après lui, et la plupart des copies perdraient.
+- **Ce n'est pas une preuve.** Ce trader a été choisi parce qu'il vient de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. L'argent fictif sert à vérifier sur ses **nouveaux** trades, sans rien risquer.
 - **Rappel** : neuf wallets fomo sur dix [perdent de l'argent](https://bitquery.io/investigations/fomo-app-traders-lose-money), frais compris.
+
+### Il en cherche d'autres tout seul
+
+Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : tous les trades de fomo sont publics, inscrits sur la blockchain Solana.
+
+1. Il étudie un trader après l'autre : d'abord 299 gagnants de fomo jamais étudiés (`listes/candidats.txt`), puis des wallets tirés au hasard parmi ceux qui viennent de trader avec au moins 1 000 $ sur leur compte.
+2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades.
+3. Il l'essaie ensuite **en argent fictif**, cinq traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, il peut être copié avec du vrai argent. Après 15 copies sans gain, il est écarté.
+
+Les traders copiables sont rares : 1 sur les 97 étudiés à la main. Il peut donc se passer des jours, parfois des semaines, entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
 
 ### Fonctionnement
 
-- **Achat** : 0,1 SOL fictif, si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (4 000 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
+- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (4 000 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
 - **Vente** : quand il vend, et dans la même proportion. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
 - **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose.
-- Un trader dont 15 copies n'ont rien rapporté est écarté.
-- **Chercher d'autres traders tous les dix jours** (facultatif) : il faut une clé gratuite de [solanatracker.io](https://www.solanatracker.io/data-api), à ajouter sous le nom `SOLANATRACKER_API_KEY` : dans le texte du serveur, sur une ligne avant `FIN`, ou dans les secrets GitHub. Le bot relit alors le classement de fomo, garde les traders dont la copie aurait nettement rapporté, et vous prévient. Une recherche utilise environ 200 requêtes, sur les 2 500 gratuites du mois.
+
+### Vrai argent
+
+Sur le petit serveur, tout se fait en écrivant au bot sur Telegram :
+
+1. `/argent` : il crée son propre wallet et vous donne son adresse.
+2. Envoyez-y des SOL, sur le réseau Solana : 0,1 au minimum, et seulement ce que vous acceptez de **perdre en entier**.
+3. Il vérifie tout avec un échange d'essai de 0,01 SOL, puis attend votre **OUI**. Sans lui, il n'achète rien.
+
+| Commande | Effet |
+|---|---|
+| `/bilan` | gains et pertes |
+| `/traders` | qui il copie, et combien de traders il a étudiés |
+| `/stop` | n'achète plus ; il vend encore quand les traders vendent |
+| `/vendre` | revend tout de suite les coins achetés en vrai |
+| `/retirer` | revend tout et vous renvoie l'argent, après un petit envoi d'essai |
+
+- Chaque achat prend un dixième de l'argent, entre 0,02 et 1 SOL, et suit seulement les traders étudiés à fond ou qui ont réussi leur essai.
+- Si un cinquième de l'argent est perdu dans la journée, il attend le lendemain (minuit UTC). Si la moitié est perdue, il s'arrête et vous demande.
+- Les ordres passent par [Jupiter](https://developers.jup.ag/docs/swap/order-and-execute), sans abonnement. Chaque résultat est relu sur la blockchain : une panne ne fait ni acheter deux fois, ni oublier un achat.
+- **Avant de supprimer le serveur, faites `/retirer`** : la clé du wallet n'existe que là, et sans elle l'argent est perdu. `sudo copieur cle` l'affiche, pour en garder une copie.
+- Qui contrôle votre Telegram, votre serveur ou ce dépôt GitHub contrôle aussi cet argent : activez la validation en deux étapes sur les trois.
 
 ### Rapide, sur un petit serveur
 
@@ -170,7 +202,7 @@ FIN
 3. Chez [DigitalOcean](https://www.digitalocean.com/pricing/droplets), créez un **Droplet** : image **Ubuntu 24.04**, taille **Bundled**, **Basic**, **Regular** à 4 $ par mois, connexion par mot de passe (ou par clé SSH, si DigitalOcean l'exige). Un nouveau compte reçoit [5 $ offerts pendant 90 jours](https://docs.digitalocean.com/platform/billing/signup-credit/), mais il faut enregistrer un [moyen de paiement](https://docs.digitalocean.com/platform/billing/pay-bills/). Dans **Additional Options**, activez **Startup scripts** et collez-y votre texte. Validez.
 4. En quelques minutes, vous recevez sur Telegram une vérification, puis « Copieur en marche ». Rien au bout de dix minutes ? Le token ou l'Id est faux : supprimez le serveur et recommencez.
 
-Le serveur redémarre le bot après une panne et prend chaque jour la dernière version de ce dépôt. `sudo copieur` montre les commandes. **Pour ne plus payer, supprimez le Droplet** (Destroy) : l'éteindre ne suffit pas.
+Le serveur redémarre le bot après une panne et prend chaque jour la dernière version de ce dépôt. `sudo copieur` montre les commandes. **Pour ne plus payer, supprimez le Droplet** (Destroy), après `/retirer` si vous y avez mis du vrai argent : l'éteindre ne suffit pas.
 
 ### Gratuit, sur GitHub Actions
 
@@ -192,8 +224,8 @@ S'il reste allumé, il copie aussi vite que le petit serveur. Il faut [Python](h
 python3 copieur.py test      # vérifie chaque service et vous écrit sur Telegram
 python3 copieur.py passage   # fait un seul tour
 python3 copieur.py           # tourne sans arrêt (Ctrl+C pour l'arrêter)
-python3 copieur.py traders   # cherche des traders sur fomo (environ 200 requêtes)
+python3 copieur.py traders ADRESSE   # étudie un trader (jusqu'à une demi-heure)
 python3 copieur.py bilan     # montre les gains et les pertes
 ```
 
-Un bon résultat fictif ne garantit rien en réel. La plupart des meme coins finissent près de zéro.
+Un bon résultat fictif ne garantit rien en réel. La plupart des meme coins finissent près de zéro. Ce bot ne donne aucun conseil d'investissement.

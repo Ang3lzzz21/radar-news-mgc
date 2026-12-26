@@ -1,0 +1,231 @@
+"""La recherche de traders, contre une fausse blockchain où l'on choisit ce que chaque trader gagne."""
+import itertools
+import json
+import time
+
+import pytest
+
+import chercheur as h
+import copieur as c
+from test_copieur import USDC, WSOL
+
+JOUR = 86400
+BON, NUL = "B" * 44, "N" * 44
+
+
+class Chaine:
+    """`fois` : à combien de fois le prix d'achat le trader revend chaque coin, à tour de rôle.
+    `apres` (à tour de rôle aussi), `sortie` : prix par rapport au sien quand notre copie arrive."""
+    def __init__(self, monkeypatch, tmp_path):
+        self.lus, self.demandes, self.pannes, self.pauses = [], [], [], []
+        self.fois, self.apres, self.sortie, self.coins, self.delai = [2.0], [1.0], 1.0, 40, 3600
+        self.createur, self.invendus, self.actuel, self.liquidite, self.bruit, self.age = "x", 0, 9.0, 1e6, 0, 3
+        self.txs, self.fomo = {}, []
+        monkeypatch.setattr(c, "rpc", self.rpc)
+        monkeypatch.setattr(c, "jupiter", self.jupiter)
+        monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
+        monkeypatch.setattr(h, "CANDIDATS", tmp_path / "candidats.txt")
+        monkeypatch.setattr(h.time, "sleep", self.pauses.append)
+
+    def jupiter(self, chemin, query):
+        assert chemin == "/tokens/v2/search"
+        return [{"id": m, "dev": self.createur, "usdPrice": self.actuel, "decimals": 6, "liquidity": self.liquidite}
+                for m in query.split(",")]
+
+    def tx(self, signature, wallet, mint, heure, bloc, dollars, unites, prix, monnaie=USDC, solde=0):
+        """Échange dans un marché dont les réserves donnent `prix` (en dollars par unité) après coup."""
+        par = 1e6 if monnaie == USDC else 1e7           # unités de monnaie par dollar
+        reserve, argent = 10**12, round(10**12 * prix * par)
+
+        def b(i, m, proprio, n):
+            return {"accountIndex": i, "mint": m, "owner": proprio, "uiTokenAmount": {"amount": str(round(n))}}
+        return {"slot": bloc, "blockTime": heure, "transaction": {"signatures": [signature], "message": {"accountKeys": [
+            {"pubkey": k, "signer": k in (h.PAYEUR, wallet)} for k in
+            (h.PAYEUR, wallet, "coffre " + mint, "caisse " + mint, "jetons " + wallet, "marche " + mint)]}},
+            "meta": {"err": None, "fee": 5000, "preBalances": [10**9] * 6, "postBalances": [10**9] * 6,
+                     "preTokenBalances": [b(2, mint, "marche " + mint, reserve + unites), b(4, mint, wallet, max(0, -unites)),
+                                          b(3, monnaie, "marche " + mint, argent - dollars * par),
+                                          b(1, monnaie, wallet, (solde + max(0, dollars)) * par)],
+                     "postTokenBalances": [b(2, mint, "marche " + mint, reserve), b(4, mint, wallet, max(0, unites)),
+                                           b(3, monnaie, "marche " + mint, argent),
+                                           b(1, monnaie, wallet, (solde + max(0, -dollars)) * par)]}}
+
+    def trader(self, wallet):
+        """Ses transactions, de la plus ancienne à la plus récente."""
+        debut, liste = time.time() - self.age * JOUR - self.coins * JOUR, []
+        self.txs = {k: t for k, t in self.txs.items() if not k.startswith("suite")}
+        for i in range(self.coins):
+            mint, heure, bloc, fois = f"T{i:02}" + "y" * 41, debut + i * JOUR, 10**6 * (i + 1), self.fois[i % len(self.fois)]
+            arrivee = bloc + round(5 / h.BLOC)
+            for nom, t, x, dollars, unites, prix, suite in (
+                    ("achat", heure, bloc, 100, 10**8, 1e-6, self.apres[i % len(self.apres)]),
+                    ("vente", heure + self.delai, bloc + 5000, -100 * fois, -10**8, 1e-6 * fois, self.sortie)):
+                if nom == "vente" and i < self.invendus:
+                    continue
+                s = f"{wallet[0]} {nom} {i}"
+                self.txs[s] = self.tx(s, wallet, mint, t, x, dollars, unites, prix)
+                liste.append({"signature": s, "err": None, "blockTime": t})
+                if suite != 1.0:                        # quelqu'un d'autre échange juste après lui
+                    s = f"suite {mint} {x}"
+                    self.txs[s] = self.tx(s, "Q" * 44, mint, t + 2, arrivee - 9, 5, 5 / prix / suite, prix * suite)
+            liste += [{"signature": f"bruit {wallet[0]} {i} {k}", "err": None, "blockTime": heure} for k in range(self.bruit)]
+        return liste
+
+    def rpc(self, methode, sujet, options, delai=10):
+        assert delai == c.ARCHIVES                      # il fouille de vieux trades : c'est parfois très long
+        self.demandes.append(methode)
+        if self.pannes:
+            panne = self.pannes.pop(0)
+            if panne:
+                raise c.ErreurApi(panne)
+        if methode == "getTransaction":
+            self.lus.append(sujet)
+            return self.txs.get(sujet)
+        if methode == "getBlock":
+            if sujet % 2:
+                raise c.ErreurApi(f"Solana getBlock : Slot {sujet} was skipped, or missing")
+            return {"signatures": [f"borne {sujet}"]}
+        assert methode == "getSignaturesForAddress"
+        if sujet == h.PAYEUR:
+            return self.fomo
+        if sujet.startswith("coffre"):
+            fin = options["until"]
+            assert int(options["before"].split()[1]) - self.txs[fin]["slot"] in (23, 24)  # cinq secondes après lui
+            s = f"suite {sujet[7:]} {self.txs[fin]['slot']}"
+            return [{"signature": s, "err": None}] if s in self.txs else []
+        return self.trader(sujet)[::-1][:options["limit"]]
+
+
+@pytest.fixture
+def chaine(monkeypatch, tmp_path):
+    return Chaine(monkeypatch, tmp_path)
+
+
+@pytest.fixture
+def x(chaine, tmp_path):
+    return h.Chercheur(tmp_path / "recherche.json")
+
+
+def test_etudier(chaine, x):
+    bon, texte, note = x.etudier(BON)
+    assert (bon, texte) == (True, "+88% par copie, à 0% près (40 coins)") and note == pytest.approx(.88, abs=.01)
+    assert len(chaine.lus) == 80 and chaine.demandes.count("getBlock") == 2 * 2 * h.ESSAIS_PRIX  # un bloc sur deux est sauté
+    chaine.apres, chaine.sortie = [1.1], .8               # vrais prix : 10 % plus cher, puis 20 % moins cher
+    assert x.etudier(BON)[:2] == (True, "+37% par copie, à 0% près (40 coins)")
+    chaine.sortie = .3                                  # le coin s'effondre après sa vente
+    assert x.etudier(BON)[:2] == (False, "-49% par copie, à 0% près (40 coins)")
+    chaine.apres, chaine.sortie = [1.0] * 28 + [1.5] * 12, 1.0  # d'autres bots le copient, depuis peu
+    assert x.etudier(BON)[:2] == (False, "le prix monte trop vite après lui")
+    chaine.apres = [1.5] * 28 + [1.0] * 12              # plus personne ne le copie
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+    chaine.apres, chaine.createur = [1.0], BON
+    assert x.etudier(BON)[:2] == (False, "il crée lui-même une partie de ses coins")
+
+
+def test_ecarter_vite(chaine, x):
+    """La plupart des traders sont écartés après quelques coins, sans relever de vrais prix."""
+    def etudier(**changements):
+        depart = {k: getattr(chaine, k) for k in changements}
+        vars(chaine).update(changements)
+        chaine.lus.clear()
+        chaine.demandes.clear()
+        bon, texte, _ = x.etudier(BON)
+        vars(chaine).update(depart)
+        assert not bon and "getBlock" not in chaine.demandes
+        return texte, len(chaine.lus)
+    assert etudier(fois=[.9]) == ("-22% par copie, à 0% près (10 coins)", 20)
+    assert etudier(fois=[1.5] * 28 + [.9] * 12) == ("-22% par copie, à 0% près (10 coins)", 20)  # il ne gagne plus
+    assert etudier(fois=[.6] * 20 + [2.5] * 20)[0].startswith("+35% par copie")                  # une bonne période
+    assert etudier(fois=[1.2] * 39 + [90.0])[0].startswith("+29% par copie")                     # un coup de chance
+    assert etudier(fois=[1.1])[0].startswith("-4%")                                              # mangé par les frais
+    assert etudier(coins=15) == ("trop peu de trades (30)", 0)
+    assert etudier(coins=24) == ("trop peu de coins gardés assez longtemps (24)", 48)
+    assert etudier(age=8) == ("il ne trade plus", 0)
+    assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
+    assert etudier(bruit=20) == ("la plupart de ses transactions ne sont pas des trades de coins", 60)
+    assert etudier(bruit=200) == ("trop rapide pour être copié", 0)
+
+
+def test_coins_non_vendus(chaine, x):
+    """Au prix du jour s'ils sont vendables, pour rien sinon ; trop récents, ils ne comptent pas."""
+    chaine.invendus, chaine.actuel = 20, 3.0            # 3 $ = trois fois le prix d'achat
+    assert x.etudier(BON)[:2] == (True, "+135% par copie, à 12% près (40 coins)")
+    chaine.liquidite = 100
+    assert x.etudier(BON)[1] == "-13% par copie, à 23% près (40 coins)"
+    chaine.liquidite, chaine.invendus, chaine.age = 1e6, 0, -10
+    assert x.etudier(BON)[1].endswith("(29 coins)")
+
+
+def test_prix_marche(chaine):
+    achat = chaine.tx("s", BON, "M", 0, 1, 100, 10**8, 1e-6)
+    assert h.coffre(achat, "M", BON) == "coffre M"
+    assert h.prix_marche(achat, "M", "coffre M") == (USDC, pytest.approx(1.0))        # µ$ par unité, d'après les réserves
+    assert h.prix_marche(achat, "M", "ailleurs") is None
+    cher = chaine.tx("s", BON, "M", 0, 1, 500, 10**8, 1e-6)                           # réserves sans rapport : prix payé
+    assert h.prix_marche(cher, "M", "coffre M") == (USDC, pytest.approx(5.0))
+    sol = chaine.tx("s", BON, "M", 0, 1, -100, -10**8, 1e-6, monnaie=WSOL)
+    assert h.prix_marche(sol, "M", "coffre M") == (WSOL, pytest.approx(10.0))
+    for cle in ("preTokenBalances", "postTokenBalances"):                             # pump.fun garde ses SOL à part
+        sol["meta"][cle] = [b for b in sol["meta"][cle] if b["mint"] != WSOL]
+    sol["meta"]["postBalances"][5] -= 10**9
+    assert h.prix_marche(sol, "M", "coffre M") == (WSOL, pytest.approx(10.0))
+    sol["meta"]["err"] = "x"
+    assert h.prix_marche(sol, "M", "coffre M") is None
+
+
+def test_qui_etudier(chaine, x, monkeypatch, capsys):
+    """La liste de départ, puis des traders tirés au hasard qui ont de l'argent. Jamais deux fois le même."""
+    h.CANDIDATS.write_text(f"# liste\n\n{BON} toto\n{NUL}\n")
+    assert x.suivant() == (BON, "toto")
+    fiche = x.tour()
+    assert (fiche["wallet"], fiche["nom"]) == (BON, "toto") and "+88%" in fiche["resultat"]
+    chaine.fois = [.9]
+    assert x.suivant() == (NUL, NUL) and x.tour() is None
+    assert "✅ toto" in (journal := capsys.readouterr().out) and "❌ NNNN" in journal
+
+    chaine.fomo = [{"signature": f"f{i}", "err": None} for i in range(4)] + [{"signature": "raté", "err": {}}]
+    for i, (w, solde, dollars) in enumerate((("P", 100, 50), ("R", 950, 80), (BON[0], 5000, 50), ("V", 0, -1200))):
+        chaine.txs[f"f{i}"] = chaine.tx(f"f{i}", w * 44, "M" * 44, time.time(), 1, dollars, 10**6 * dollars, 1e-6, solde=solde)
+    x = h.Chercheur(x.fichier)                          # après un redémarrage, il reprend où il en était
+    assert x.e["etudies"] == 2 and x.suivant()[0][0] in "RV" and len(x.e["file"]) == 1
+    assert x.suivant()[0][0] in "RV" and x.e["file"] == []
+    x.e["vus"].update({w * 12: time.time() / JOUR for w in "PRV"})
+    assert x.suivant() is None and x.tour() is None
+    x.e["vus"][BON[:12]] -= h.REVOIR_J + 1
+    x.sauver()
+    assert h.Chercheur(x.fichier).suivant() == (BON, "toto")  # réexaminé après un mois et demi
+    chaine.fomo = []
+    x.e["vus"][BON[:12]] = 0
+    with pytest.raises(c.ErreurApi):
+        x.suivant()
+
+
+def test_pannes(chaine, x, capsys):
+    """Une panne courte ne perd rien ; un wallet impossible à lire ne bloque pas les autres."""
+    h.CANDIDATS.write_text(BON)
+    chaine.pannes = [None, None, "code 429", "code 429", "TimeoutError"]
+    assert x.tour() and chaine.pauses.count(5) == 1 and chaine.pauses.count(10) == 1 and chaine.pauses.count(15) == 1
+    x.e["vus"].clear()
+    chaine.pannes = ["code 503"] * 99
+    for _ in range(2):
+        with pytest.raises(c.ErreurApi):
+            x.tour()
+        assert not x.deja_vu(BON)
+    assert x.tour() is None and x.deja_vu(BON) and "non vérifié" in capsys.readouterr().out
+    x.e["vus"].clear()
+    chaine.pannes, chaine.trader = [], lambda w: [{"bizarre": 1, "err": None}] * 50
+    assert x.tour() is None and x.deja_vu(BON) and "KeyError" in capsys.readouterr().out
+    x.fichier.write_text("{")
+    assert h.Chercheur(x.fichier).e["etudies"] == 0
+
+
+def test_laisser_la_place(chaine, tmp_path):
+    """Il attend tant que le bot a besoin de Solana, et ne dépasse jamais son débit."""
+    reponses = itertools.chain([True, True, True], itertools.repeat(False))
+    x = h.Chercheur(tmp_path / "r.json", occupe=lambda: next(reponses))
+    x.lire("getTransaction", "s", {})
+    assert chaine.pauses.count(1) == 3
+    chaine.pauses.clear()
+    x.lire("getTransaction", "s", {})
+    assert chaine.pauses == [pytest.approx(h.PAUSE, abs=.2)]
+    assert json.loads(json.dumps(x.e)) == x.e

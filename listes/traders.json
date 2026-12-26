@@ -1,15 +1,11 @@
 {
- "date": 1798243200,
+ "date": 1798263831,
  "marche": [
   {
    "wallet": "5yMeTYYJNyEjV66hMSPMgwWCcntN8JSbBxaxwHcZ2Y3d",
    "nom": "miloshquant",
-   "resultat": "+50% par copie, à 30% près (75 coins)"
-  },
-  {
-   "wallet": "6TLGYDawCa6sHQ5aVXETsm8vr5wgMeHSYjczGPnjt7MQ",
-   "nom": "0xx_Hammy",
-   "resultat": "+29% par copie, à 14% près (246 coins)"
+   "resultat": "+41% par copie, à 29% près (75 coins)",
+   "verifie": true
   }
  ],
  "passage": [

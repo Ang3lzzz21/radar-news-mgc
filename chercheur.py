@@ -1,0 +1,316 @@
+"""Cherche de nouveaux traders, jour et nuit et sans rien payer, dans les trades de l'application fomo :
+ils sont tous publics, inscrits sur la blockchain Solana.
+
+1. Prend un trader : d'abord ceux de listes/candidats.txt, puis des wallets tirés au hasard parmi ceux
+   qui viennent de trader dans fomo avec une certaine somme sur leur compte.
+2. Relit ses trades, du plus récent au plus ancien : aurait-on gagné à le copier ? La plupart sont
+   écartés après quelques coins.
+3. Pour les meilleurs, relève le vrai prix des coins au moment où notre copie serait arrivée.
+
+Il va lentement exprès : le serveur public de Solana est partagé avec le bot, qui passe avant.
+"""
+import json
+import math
+import random
+import statistics
+import time
+from pathlib import Path
+
+import copieur as c
+
+PAYEUR = "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51"  # paie les frais de réseau des trades faits dans fomo
+CANDIDATS = Path(__file__).resolve().parent / "listes" / "candidats.txt"
+PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
+TIRAGE = 25              # trades lus à chaque tirage
+FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
+SIGNATURES_MIN = 40
+JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
+INACTIF_J = 7            # jours sans trader
+RECENT_J = 2             # un coin acheté depuis moins longtemps ne dit encore rien, vendu ou non
+ETAPES = (10, 20, 40)    # nombres de coins après lesquels on décide s'il vaut la peine de continuer
+COINS_MIN = 25
+CERTITUDE = 2.0          # gain moyen exigé, en erreurs types : assez pour écarter les coups de chance
+ESSAIS_PRIX = 12         # coins dont on relève le vrai prix
+BLOC = 0.216             # durée d'un bloc, en secondes
+REVOIR_J = 45            # jours avant de réexaminer un trader
+
+
+def solde(tx, wallet, mint, cle):
+    return sum(int(b["uiTokenAmount"]["amount"]) for b in tx["meta"].get(cle) or []
+               if b.get("owner") == wallet and b["mint"] == mint)
+
+
+def coffre(tx, mint, wallet):
+    """Le compte où le marché garde ce token : celui qui a le plus bougé, en dehors du trader."""
+    avant = {b["accountIndex"]: int(b["uiTokenAmount"]["amount"]) for b in tx["meta"].get("preTokenBalances") or []}
+    mouvements = [(abs(int(b["uiTokenAmount"]["amount"]) - avant.get(b["accountIndex"], 0)), b["accountIndex"])
+                  for b in tx["meta"].get("postTokenBalances") or [] if b["mint"] == mint and b.get("owner") != wallet]
+    ecart, i = max(mouvements, default=(0, 0))
+    return tx["transaction"]["message"]["accountKeys"][i]["pubkey"] if ecart else ""
+
+
+def prix_marche(tx, mint, compte):
+    """(monnaie, prix d'une unité du token) dans ce marché, juste après cette transaction."""
+    meta, cles = tx["meta"], [k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"]]
+    if meta.get("err") or compte not in cles:
+        return None
+    avant = {b["accountIndex"]: b for b in meta.get("preTokenBalances") or []}
+    apres = {b["accountIndex"]: b for b in meta.get("postTokenBalances") or []}
+
+    def reste(liste, i):
+        return int(liste[i]["uiTokenAmount"]["amount"]) if i in liste else 0
+
+    ici = cles.index(compte)
+    marche = (apres.get(ici) or avant.get(ici) or {}).get("owner")
+    tokens = reste(apres, ici) - reste(avant, ici)
+    if not marche or not tokens:
+        return None
+    # La monnaie donnée en face, dans un autre compte du même marché…
+    for monnaie in (c.SOL, *c.STABLES):
+        for i in {*avant, *apres}:
+            b = apres.get(i) or avant[i]
+            echange = reste(apres, i) - reste(avant, i)
+            if b.get("owner") == marche and b["mint"] == monnaie and echange * tokens < 0:
+                paye = abs(echange / tokens)
+                reserves = reste(apres, i) / reste(apres, ici) if reste(apres, ici) else 0
+                # Le rapport des réserves donne le prix après l'échange, si ce marché fonctionne ainsi.
+                return monnaie, reserves if 0.8 < reserves / paye < 1.25 else paye
+    if marche in cles:  # … ou directement en SOL (pump.fun)
+        i = cles.index(marche)
+        echange = meta["postBalances"][i] - meta["preBalances"][i]
+        if echange * tokens < 0:
+            return c.SOL, abs(echange / tokens)
+    return None
+
+
+class Chercheur:
+    def __init__(self, fichier, attente=5, occupe=lambda: False):
+        self.fichier, self.attente, self.occupe = fichier, attente, occupe
+        self.lectures = {}  # {méthode: heure de la dernière lecture}
+        self.echecs = {}    # {wallet: études interrompues par une panne}
+        self.sol = (0, 0)   # (heure, dollars pour un SOL)
+        try:
+            self.e = json.loads(fichier.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            self.e = {"vus": {}, "file": [], "etudies": 0}
+
+    def sauver(self):
+        limite = time.time() / 86400 - REVOIR_J
+        self.e["vus"] = {w: jour for w, jour in self.e["vus"].items() if jour > limite}
+        tmp = self.fichier.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.e), encoding="utf-8")
+        tmp.replace(self.fichier)
+
+    def deja_vu(self, wallet):
+        return wallet[:12] in self.e["vus"]
+
+    def lire(self, methode, *parametres):
+        """Une lecture de la blockchain, à son tour, quand le bot n'en a pas besoin."""
+        for essai in range(6):
+            time.sleep(max(0, self.lectures.get(methode, 0) + PAUSE - time.time()))
+            while self.occupe():
+                time.sleep(1)
+            self.lectures[methode] = time.time()
+            try:
+                return c.rpc(methode, *parametres, delai=c.ARCHIVES)
+            except c.ErreurApi as e:
+                if essai == 5 or "skipped" in str(e):  # bloc sauté : insister n'y changerait rien
+                    raise
+                time.sleep(5 * (essai + 1))  # serveur chargé : on laisse la place
+
+    def transaction(self, signature):
+        return self.lire("getTransaction", signature, {
+            "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1})
+
+    # ------------------------------------------------------------ qui étudier ?
+
+    def candidats(self):
+        """[(wallet, pseudo)] de la liste de départ."""
+        lignes = CANDIDATS.read_text(encoding="utf-8").splitlines() if CANDIDATS.exists() else []
+        return [(l.split()[0], l.split()[-1]) for l in lignes if l.strip() and not l.startswith("#")]
+
+    def suivant(self):
+        """(wallet, nom) du prochain trader à étudier. None si le tirage n'a rien donné."""
+        for wallet, nom in self.candidats():
+            if not self.deja_vu(wallet):
+                return wallet, nom
+        if not self.e["file"]:
+            self.tirer()
+        while self.e["file"]:
+            wallet = self.e["file"].pop(0)
+            if not self.deja_vu(wallet):
+                return wallet, c.court(wallet)
+        return None
+
+    def tirer(self):
+        """Lit quelques trades fomo tout récents, et met de côté les wallets qui ont de l'argent."""
+        recents = [s for s in self.lire("getSignaturesForAddress", PAYEUR, {"limit": 1000}) if not s["err"]]
+        if not recents:
+            raise c.ErreurApi("aucun trade fomo récent")
+        for s in random.sample(recents, min(TIRAGE, len(recents))):
+            tx = self.transaction(s["signature"])
+            wallet = next((k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"]
+                           if k["signer"] and k["pubkey"] != PAYEUR), None) if tx else None
+            if not wallet or self.deja_vu(wallet) or wallet in self.e["file"]:
+                continue
+            t = self.trade(tx, wallet)
+            # Ses dollars avant l'achat, ou après la vente.
+            fortune = max(solde(tx, wallet, c.USDC, cle) for cle in ("preTokenBalances", "postTokenBalances")) / 1e6
+            if t and fortune >= FORTUNE_MIN:
+                self.e["file"].append(wallet)
+        self.sauver()
+
+    # ------------------------------------------------------------ aurait-on gagné à le copier ?
+
+    def trade(self, tx, wallet):
+        """Son achat ou sa vente, avec de quoi retrouver ensuite le prix du coin sur ce marché."""
+        ordre = c.analyser_tx(tx, wallet)
+        if not ordre or not ordre["valeur"]:
+            return None
+        if not ordre["en_usd"] and time.time() - self.sol[0] > 86400:
+            self.sol = time.time(), c.coter(c.SOL, c.USDC, c.LAMPORTS) / 1e6
+        compte = coffre(tx, ordre["mint"], wallet)
+        return {"heure": tx["blockTime"], "sens": ordre["sens"], "mint": ordre["mint"], "quantite": ordre["quantite"],
+                "dollars": ordre["valeur"] * (1 if ordre["en_usd"] else self.sol[1]),
+                "repere": {"marche": compte, "prix": prix_marche(tx, ordre["mint"], compte), "bloc": tx["slot"],
+                           "signature": tx["transaction"]["signatures"][0]}}
+
+    def gains(self, positions, **ecarts):
+        """Gain de chaque copie. Ce qu'il n'a pas vendu compte au prix du jour, ou pour rien si c'est invendable."""
+        ouverts = [p["mint"] for p in positions if p["fin"] is None]
+        actuels = {t["id"]: (t.get("usdPrice") or 0) / 10 ** t["decimals"]
+                   for fiches in c.par_paquets("/tokens/v2/search", "query", ouverts, 100) for t in fiches
+                   if (t.get("liquidity") or 0) >= c.LIQUIDITE_MIN}
+        return [c.gain_copie(p, actuels.get(p["mint"], 0), **ecarts) for p in positions]
+
+    def copiables(self, trades):
+        """Ses coins, du plus ancien au plus récent, sans ceux qu'il revend avant que notre copie n'arrive."""
+        limite = time.time() - RECENT_J * 86400
+        return sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
+                       and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
+                      key=lambda p: p["debut"])
+
+    def etudier(self, wallet):
+        """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement)."""
+        toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
+        signatures = [s for s in toutes if not s["err"]]
+        if len(signatures) < SIGNATURES_MIN:
+            return False, f"trop peu de trades ({len(signatures)})", 0
+        if time.time() - signatures[0]["blockTime"] > INACTIF_J * 86400:
+            return False, "il ne trade plus", 0
+        if len(toutes) == 1000 and signatures[0]["blockTime"] - signatures[-1]["blockTime"] < JOURS_MIN * 86400:
+            return False, "trop rapide pour être copié", 0
+
+        trades, etapes = [], list(ETAPES)
+        for n, s in enumerate(signatures, 1):
+            tx = self.transaction(s["signature"])
+            if tx and (t := self.trade(tx, wallet)):
+                trades.append(t)
+            if n == 60 and len(trades) < 8:
+                return False, "la plupart de ses transactions ne sont pas des trades de coins", 0
+            if etapes and n % 10 == 0 and len(positions := self.copiables(trades)) >= etapes[0]:
+                etapes = [e for e in etapes if e > len(positions)]
+                gains = self.gains(positions)
+                if statistics.mean(gains) + erreur_type(gains) < 0:
+                    return False, texte(gains), 0
+        positions = self.copiables(trades)
+        if len(positions) < COINS_MIN:
+            return False, f"trop peu de coins gardés assez longtemps ({len(positions)})", 0
+        gains = self.gains(positions)
+        if not solide(gains):
+            return False, texte(gains), 0
+        crees = sum(t.get("dev") == wallet for fiches in c.par_paquets(
+            "/tokens/v2/search", "query", [p["mint"] for p in positions], 100) for t in fiches)
+        if crees > 0.1 * len(positions):
+            return False, "il crée lui-même une partie de ses coins", 0
+
+        # Dernier contrôle : que vaut le coin quand notre copie arrive vraiment ?
+        ecarts = self.ecarts_reels(positions)
+        if len(ecarts) < ESSAIS_PRIX / 2:
+            return False, "vrais prix introuvables pour ses coins", 0
+        hausses = [h for h, _ in ecarts if h <= c.HAUSSE_MAX]  # au-delà, le bot n'achète pas
+        if len(hausses) < len(ecarts) / 2:
+            return False, "le prix monte trop vite après lui", 0
+        gains = self.gains(positions, hausse=max(0.0, statistics.mean(hausses)),
+                           baisse=max(0.0, statistics.mean(b for _, b in ecarts)))
+        return solide(gains), texte(gains), statistics.mean(gains) - 1.64 * erreur_type(gains)
+
+    # ------------------------------------------------------------ à quel prix serait-on arrivé ?
+
+    def ecarts_reels(self, positions):
+        """[(hausse avant notre achat, baisse avant notre vente)], aux vrais prix de la blockchain. Sur ses
+        derniers coins : un bon trader finit par être copié par d'autres bots, et le prix s'envole alors."""
+        vendus = [p for p in positions if p["ventes"] and p["achat"]["prix"] and p["vente"]["prix"]]
+        ecarts = []
+        for p in vendus[:-2 * ESSAIS_PRIX - 1:-1]:
+            if len(ecarts) == ESSAIS_PRIX:
+                break
+            achat = self.ecart(p["mint"], p["achat"])
+            vente = self.ecart(p["mint"], p["vente"]) if achat is not None else None
+            if vente is not None:
+                ecarts.append((achat, -vente))
+        return ecarts
+
+    def ecart(self, mint, repere):
+        """De combien le prix a bougé entre son trade et le moment où notre copie serait arrivée."""
+        monnaie, prix = repere["prix"]
+        # La première transaction d'un bloc un peu plus tardif sert de borne dans l'historique du marché.
+        arrivee = repere["bloc"] + round(self.attente / BLOC)
+        for bloc in range(arrivee, arrivee + 5):
+            try:
+                borne = self.lire("getBlock", bloc, {"transactionDetails": "signatures", "rewards": False,
+                                                     "commitment": "confirmed", "maxSupportedTransactionVersion": 1})
+            except c.ErreurApi as e:
+                if "skipped" not in str(e):
+                    raise
+                continue
+            if borne and borne.get("signatures"):
+                break
+        else:
+            return None
+        suite = [s for s in self.lire("getSignaturesForAddress", repere["marche"], {
+            "before": borne["signatures"][0], "until": repere["signature"], "limit": 1000}) if not s["err"]]
+        for s in suite[:4]:
+            tx = self.transaction(s["signature"])
+            apres = tx and prix_marche(tx, mint, repere["marche"])
+            if apres and apres[0] == monnaie:
+                return min(9, apres[1] / prix - 1)
+        return None if suite else 0.0  # personne n'a tradé entre-temps : le prix est resté le même
+
+    # ------------------------------------------------------------ boucle
+
+    def tour(self):
+        """Étudie un trader de plus. Renvoie sa fiche s'il mérite d'être essayé, sinon None."""
+        choix = self.suivant()
+        if not choix:
+            return None
+        wallet, nom = choix
+        try:
+            bon, resultat, note = self.etudier(wallet)
+        except c.ErreurApi as e:  # panne : on recommencera, mais pas sans fin
+            self.echecs[wallet] = self.echecs.get(wallet, 0) + 1
+            if self.echecs[wallet] < 3:
+                raise
+            bon, resultat, note = False, f"non vérifié ({e})", 0
+        except Exception as e:  # des données inattendues sur un wallet ne bloquent pas les autres
+            bon, resultat, note = False, f"non vérifié ({e!r})", 0
+        self.e["vus"][wallet[:12]] = int(time.time() / 86400)
+        self.e["etudies"] += 1
+        self.sauver()
+        print(f"{'✅' if bon else '❌'} {nom} : {resultat}", flush=True)
+        return {"wallet": wallet, "nom": nom, "resultat": resultat, "note": note, "depuis": time.time()} if bon else None
+
+
+def erreur_type(gains):
+    return statistics.stdev(gains) / math.sqrt(len(gains))
+
+
+def solide(gains):
+    """Ni un coup de chance, ni une seule bonne période."""
+    milieu = len(gains) // 2
+    return (statistics.mean(gains) > CERTITUDE * erreur_type(gains) and statistics.mean(sorted(gains)[:-2]) > 0
+            and statistics.mean(gains[:milieu]) > 0 and statistics.mean(gains[milieu:]) > 0)
+
+
+def texte(gains):
+    return f"{statistics.mean(gains):+.0%} par copie, à {1.64 * erreur_type(gains):.0%} près ({len(gains)} coins)"

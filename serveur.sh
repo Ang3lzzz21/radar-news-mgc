@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installe le copieur (argent fictif) sur un petit serveur Ubuntu 24.04 et le garde en marche.
+# Installe le copieur sur un petit serveur Ubuntu 24.04 et le garde en marche.
 #
 # Sans terminal : collez dans la case « Startup scripts », à la création du serveur, le texte
 # donné dans le README. Dans un terminal : sudo bash serveur.sh
@@ -12,7 +12,7 @@ BRANCHES="main claude/busy-ritchie-uysi6p"  # la première qui contient le copie
 BASE=/opt/copieur
 CODE=$BASE/code
 REGLAGES=$CODE/copieur.env
-export STATE_DIRECTORY=/var/lib/copieur  # argent fictif, positions et traders choisis
+export STATE_DIRECTORY=/var/lib/copieur  # positions, traders choisis, et la clé du wallet du bot
 declare -A CLES=()
 ETAPE=
 
@@ -34,7 +34,7 @@ lire_cles() {
     local ligne nom valeur
     if [ -t 0 ]; then
         echo "Collez chaque valeur, puis Entrée. Laissez vide pour garder celle déjà enregistrée."
-        for nom in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID SOLANATRACKER_API_KEY; do
+        for nom in TELEGRAM_BOT_TOKEN TELEGRAM_CHAT_ID; do
             read -rp "$nom = " valeur
             CLES[$nom]=$(nettoyer "$valeur")
         done
@@ -61,7 +61,7 @@ ecrire_reglages() {  # le modèle, ou le fichier existant, complété avec les v
 }
 
 # Appelée par « trap ». Le seul moyen de le savoir quand on n'a pas de terminal.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 prevenir_echec() {
     echo "❌ L'installation s'est arrêtée (ligne $1)." >&2
     [ -n "${CLES[TELEGRAM_BOT_TOKEN]:-}" ] || return 0
@@ -101,7 +101,7 @@ prendre_code() {
 creer_services() {
     cat > /etc/systemd/system/copieur.service <<SERVICE
 [Unit]
-Description=Copieur de meme coins (argent fictif)
+Description=Copieur de meme coins
 Wants=network-online.target
 After=network-online.target time-sync.target
 
@@ -186,7 +186,7 @@ installer() {
     echo "✅ Le copieur tourne, même si vous fermez cette fenêtre. Pour voir ses commandes : sudo copieur"
 }
 
-empreinte() { cat "$CODE"/{copieur.py,radar.py,listes/traders.json} | sha256sum; }
+empreinte() { cat "$CODE"/*.py "$CODE/listes/traders.json" | sha256sum; }
 
 mettre_a_jour() {
     local avant
@@ -200,7 +200,7 @@ mettre_a_jour() {
 commande() {
     [ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
     case "${1:-}" in
-        bilan | test) bot "$1" ;;
+        bilan | test | cle) bot "$1" ;;
         traders) bot "$@" ;;
         etat) systemctl status copieur --no-pager --lines 5 || true ;;
         journal) journalctl -u copieur --no-pager --lines 60 --output cat ;;
@@ -217,12 +217,13 @@ commande() {
         *)
             cat <<'AIDE'
 Commandes (à taper après « sudo copieur ») :
-  bilan      gains et pertes, en argent fictif
+  bilan      gains et pertes
   etat       est-ce qu'il tourne ?
   journal    ce qu'il a fait en dernier
   test       vérifie chaque service et vous écrit sur Telegram
-  traders    cherche des traders sur fomo (quelques minutes, environ 200 requêtes)
-  cles       change les clés
+  traders    combien de traders étudiés ; « traders ADRESSE » en vérifie un
+  cle        montre la clé du wallet du bot : qui la voit peut prendre l'argent
+  cles       change le token et l'Id Telegram
   reglages   ouvre tous les réglages
   maj        prend la dernière version (fait tout seul chaque jour)
   arret      arrête le copieur

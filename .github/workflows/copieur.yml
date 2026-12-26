@@ -31,7 +31,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SOLANATRACKER_API_KEY: ${{ secrets.SOLANATRACKER_API_KEY }}
           MODE: ${{ inputs.mode || 'normal' }}
         run: python3 copieur.py "${MODE/normal/passage}"
 
