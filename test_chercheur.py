@@ -297,18 +297,18 @@ def test_coins_gardes_longtemps(chaine, x):
 def test_prix_marche(chaine):
     achat = chaine.tx("s", BON, "M", 0, 1, 100, 10**8, 1e-6)
     assert h.coffre(achat, "M", BON) == "coffre M"
-    assert h.prix_marche(achat, "M", "coffre M") == (USDC, *[pytest.approx(1.0, abs=.001)] * 2)  # µ$ par unité
+    assert h.prix_marche(achat, "M", "coffre M") == (USDC, *[pytest.approx(1.0, abs=.001)] * 2, 0)  # µ$ par unité
     assert h.prix_marche(achat, "M", "ailleurs") is None
     cher = chaine.tx("s", BON, "M", 0, 1, 500, 10**8, 1e-6)                           # son rapport de réserves ne dit rien
-    assert h.prix_marche(cher, "M", "coffre M") == (USDC, *[pytest.approx(5.0, abs=.001)] * 2)
+    assert h.prix_marche(cher, "M", "coffre M") == (USDC, *[pytest.approx(5.0, abs=.001)] * 2, 0)
     sol = chaine.tx("s", BON, "M", 0, 1, -100, -10**8, 1e-6, monnaie=WSOL)
-    assert h.prix_marche(sol, "M", "coffre M") == (WSOL, *[pytest.approx(10.0, abs=.002)] * 2)
+    assert h.prix_marche(sol, "M", "coffre M") == (WSOL, *[pytest.approx(10.0, abs=.002)] * 2, 0)
     action = chaine.tx("s", BON, "M", 0, 1, 100, 10**8, 1e-6, monnaie="action")       # certains coins s'échangent ainsi
     assert h.prix_marche(action, "M", "coffre M")[0] == "action"
     for cle in ("preTokenBalances", "postTokenBalances"):                             # pump.fun garde ses SOL à part
         sol["meta"][cle] = [b for b in sol["meta"][cle] if b["mint"] != WSOL]
     sol["meta"]["postBalances"][5] -= 10**9
-    assert h.prix_marche(sol, "M", "coffre M") == (WSOL, *[pytest.approx(10.0, abs=.002)] * 2)
+    assert h.prix_marche(sol, "M", "coffre M") == (WSOL, *[pytest.approx(10.0, abs=.002)] * 2, h.FICTIFS)
     sol["meta"]["err"] = "x"
     assert h.prix_marche(sol, "M", "coffre M") is None
 
@@ -324,17 +324,33 @@ def test_petit_marche(chaine, x):
             next(b for b in tx["meta"][cle] if b["accountIndex"] == 4)["uiTokenAmount"]["amount"] = str(round(n))
         return x.trade(tx, BON)["repere"]
     achat = echange("a", 100, 1000e6, 1100e6, 1.1e9, 1e9)
-    assert achat["prix"] == (USDC, pytest.approx(1.0), pytest.approx(1.1))
+    assert achat["prix"] == (USDC, pytest.approx(1.0), pytest.approx(1.1), 0) and achat["reste"] == 1e9
     assert x.ecart("M", achat) == pytest.approx(.1)     # personne d'autre n'a tradé : 10 % plus cher que lui
     vente = echange("v", -200, 1000e6, 800e6, 1e9, 1.25e9)
     assert x.ecart("M", vente) == pytest.approx(-.2)
     virtuel = echange("w", 100, 10_000e6, 10_100e6, 2.1e9, 2e9)  # pump.fun compte aussi des dollars qui n'existent pas
-    assert virtuel["prix"] == (USDC, pytest.approx(1.0), pytest.approx(1.05))
+    assert virtuel["prix"][1:3] == (pytest.approx(1.0), pytest.approx(1.05))
     vide = echange("z", 100, 10_000e6, 10_100e6, .1e9, 0)        # il a tout pris : on n'en sait pas plus
-    assert vide["prix"] == (USDC, pytest.approx(1.0), pytest.approx(1.0))
+    assert vide["prix"][1:3] == (pytest.approx(1.0), pytest.approx(1.0))
     chaine.txs["suite M 1000"] = chaine.tx("suite M 1000", "Q" * 44, "M", time.time(), 1014, 5, 5 / 1.3e-6, 1.3e-6)
     x.releves.clear()
     assert x.ecart("M", achat) == pytest.approx(.3, abs=.001)  # quelqu'un est passé avant nous : +30 % par rapport à lui
+
+    def robot(reste, erreur=None):                      # sa transaction n'échange rien : elle montre seulement le coffre
+        chaine.txs["suite M 1000"]["meta"].update(err=erreur, preTokenBalances=(b := [
+            {"accountIndex": 2, "mint": "M", "owner": "marche M", "uiTokenAmount": {"amount": str(round(reste))}}]),
+            postTokenBalances=b)
+        x.releves.clear()
+    robot(1e9)
+    assert x.ecart("M", achat) == pytest.approx(.1)     # le coffre n'a pas bougé : c'est encore le prix qu'il a laissé
+    robot(.5e9, "raté")
+    assert x.ecart("M", achat) == pytest.approx(3.4)    # deux fois moins de tokens : quatre fois plus cher
+    pump = {**achat, "prix": (USDC, 1.0, 1.1, h.FICTIFS), "reste": 2 * h.DEPART}
+    robot(h.DEPART)
+    parti = x.ecart("M", pump)
+    assert parti == pytest.approx(1.1 * ((2 * 206.9 + 73) / (206.9 + 73)) ** 2 - 1)
+    robot(0)                                            # le coin est parti sur le grand marché : au moins ce prix-là
+    assert x.ecart("M", pump) == parti
 
 
 def test_qui_etudier(chaine, x, monkeypatch, capsys):

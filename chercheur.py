@@ -41,6 +41,9 @@ COINS_MIN = 15
 ESSAIS_PRIX = 12         # coins dont on relève le vrai prix
 SUIVI = 20, 5, 4         # après 20 coins, on relève 5 vrais prix : si 4 se sont envolés, d'autres bots le copient déjà
 BLOC = 0.216             # durée d'un bloc, en secondes
+# pump.fun fait ses prix comme si son coffre contenait 73 millions de tokens de plus. Quand il n'en reste que 206,9, le
+# coin part sur le grand marché.
+FICTIFS, DEPART = 73 * 10**12, 206_900_000 * 10**6
 REVOIR_J = 45            # jours avant de réexaminer un trader
 ESPOIR_J, ESPOIR = 10, 0.002  # ou moins, si ses chances d'être bon dépassent déjà nettement celles d'un inconnu
 
@@ -66,8 +69,15 @@ def tirelire(tx, mint, wallet):
     return "" if i is None else tx["transaction"]["message"]["accountKeys"][i]["pubkey"]
 
 
+def contenu(tx, compte):
+    """Ce qu'il reste dans le coffre du marché. Une transaction le dit même si elle a raté ou n'a rien échangé."""
+    cles = [k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"]]
+    return next((int(b["uiTokenAmount"]["amount"]) for b in tx["meta"].get("postTokenBalances") or []
+                 if cles[b["accountIndex"]] == compte), None)
+
+
 def prix_marche(tx, mint, compte):
-    """(monnaie, prix payé par unité du token dans ce marché, prix juste après cette transaction)."""
+    """(monnaie, prix payé par unité du token dans ce marché, prix juste après cette transaction, tokens fictifs)."""
     meta, cles = tx["meta"], [k["pubkey"] for k in tx["transaction"]["message"]["accountKeys"]]
     if meta.get("err") or compte not in cles:
         return None
@@ -83,12 +93,13 @@ def prix_marche(tx, mint, compte):
     if not marche or not tokens:
         return None
 
-    def prix(monnaie, echange):
+    def prix(monnaie, echange, fictifs=0):
         # Moins il reste de tokens au marché, plus il est cher : c'est vrai aussi pour pump.fun. Vérifié sur 109 gros
         # trades suivis d'un autre : ce prix annonce le suivant à 4 % près, contre 18 % pour le prix payé.
         paye = abs(echange / tokens)
         plein = reste(avant, ici) and reste(apres, ici)
-        return monnaie, paye, paye * reste(avant, ici) / reste(apres, ici) if plein else paye
+        return (monnaie, paye, paye * (reste(avant, ici) + fictifs) / (reste(apres, ici) + fictifs) if plein else paye,
+                fictifs)
 
     # La monnaie donnée en face, dans un autre compte du même marché : des SOL, des dollars, parfois une action…
     echanges = {}
@@ -104,7 +115,7 @@ def prix_marche(tx, mint, compte):
         i = cles.index(marche)
         echange = meta["postBalances"][i] - meta["preBalances"][i]
         if echange * tokens < 0:
-            return prix(c.SOL, echange)
+            return prix(c.SOL, echange, FICTIFS)
     return None
 
 
@@ -213,6 +224,7 @@ class Chercheur:
         return {"heure": tx["blockTime"], "sens": ordre["sens"], "mint": ordre["mint"], "quantite": ordre["quantite"],
                 "dollars": ordre["valeur"] * (1 if ordre["en_usd"] else self.sol[1]),
                 "repere": {"marche": compte, "prix": prix_marche(tx, ordre["mint"], compte), "bloc": tx["slot"],
+                           "reste": contenu(tx, compte),
                            "signature": tx["transaction"]["signatures"][0],
                            "tirelire": tirelire(tx, ordre["mint"], wallet)}}
 
@@ -383,7 +395,7 @@ class Chercheur:
         return self.releves[repere["signature"]]
 
     def relever(self, mint, repere):
-        monnaie, paye, prix = repere["prix"]
+        monnaie, paye, prix, fictifs = repere["prix"]
         # La première transaction d'un bloc un peu plus tardif sert de borne dans l'historique du marché.
         arrivee = repere["bloc"] + round(self.attente / BLOC)
         for bloc in range(arrivee, arrivee + 5):
@@ -398,13 +410,20 @@ class Chercheur:
                 break
         else:
             return None
-        suite = [s for s in self.lire("getSignaturesForAddress", repere["marche"], {
-            "before": borne["signatures"][0], "until": repere["signature"], "limit": 1000}) if not s["err"]]
+        suite = self.lire("getSignaturesForAddress", repere["marche"], {
+            "before": borne["signatures"][0], "until": repere["signature"], "limit": 1000})
         for s in suite[:4]:
             tx = self.transaction(s["signature"])
             apres = tx and prix_marche(tx, mint, repere["marche"])
             if apres and apres[0] == monnaie:
                 return min(9, apres[2] / paye - 1)
+            # Des robots inondent les coins très suivis de transactions qui n'échangent rien. Le prix se déduit alors de
+            # ce qu'il reste dans le coffre : deux fois moins de tokens, prix multiplié par quatre.
+            reste = contenu(tx, repere["marche"]) if tx else None
+            if reste is not None and fictifs:
+                reste = max(reste, DEPART)
+            if reste and repere["reste"]:
+                return min(9, prix / paye * ((repere["reste"] + fictifs) / (reste + fictifs)) ** 2 - 1)
         return None if suite else prix / paye - 1  # personne n'a tradé entre-temps : c'est le prix qu'il a laissé
 
     # ------------------------------------------------------------ boucle
