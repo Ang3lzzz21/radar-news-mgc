@@ -1,7 +1,6 @@
 import asyncio
 import io
 import json
-import re
 import time
 import types
 import urllib.error
@@ -424,7 +423,7 @@ def test_passage(bot, monkeypatch):
     spam = {"sol": 0, "avant": 5, "apres": 5}
     chaine.ajouter("VIEIL ACHAT", tx(**ACHAT))
     p = tour()
-    assert "Copieur en marche" in bot.messages[0] and "&lt;Toto&gt;</b> : +8%" in bot.messages[1]
+    assert "Copieur en marche" in bot.messages[0] and "&lt;Toto&gt;</a> : 0% (0 copie)" in bot.messages[1]
     assert not p.positions and not chaine.lues          # on ne copie que ce qui vient après
     assert repere(tour()) == "VIEIL ACHAT" and not bot.messages
 
@@ -631,28 +630,39 @@ def test_choisir_traders(bot, monkeypatch):
     assert ["&lt;Toto&gt;" in m for m in tour()] == [True] and noms() == ["W"]
     assert not tour()                                   # rien de nouveau : pas de message
     e["trouves"] += [trouve("A", 9), trouve("B", 15), trouve("C", 12), trouve("W", 40)]
-    assert "à l'essai en argent fictif (0 copies sur 10 au moins)" in tour()[0]
-    assert re.findall(r"<b>(.*)</b> :", bot.messages[0]) == ["&lt;Toto&gt;", "B", "C"]  # du meilleur au moins bon
-    assert "Chances qu'il soit vraiment bon : 13%\n" in bot.messages[0]
+    assert [c.sans_balises(m) for m in tour()] == [     # seulement ce qui change, et sans répéter toute la liste
+        "🔄 Les traders suivis changent\nArrive : 🧪 B : 13% (0 copie)\nArrive : 🧪 C : 5% (0 copie)\n"
+        "/traders pour voir toute la liste."]
+    lignes = c.sans_balises(bot.annonce_traders()).splitlines()
+    assert lignes[1:4] == ["🧪 <Toto> : 45% (0 copie)", "🧪 B : 13% (0 copie)", "🧪 C : 5% (0 copie)"]  # du meilleur au moins bon
+    assert "L'essai est réussi à 67%, après 10 copies au moins." in lignes[4]
     assert noms() == ["B", "C", "W"]                    # deux places libres : les deux meilleurs
     assert not tour() and [t["nom"] for t in e["trouves"]] == ["A", "B", "C"]
     assert not bot.p.approuve("B" * 44) and not bot.p.approuve(W)
     e["selection"]["traders"][0]["verifie"] = True
-    assert bot.p.approuve(W) and len(tour()) == 1       # W peut être copié en vrai : on le dit
-    e["annonce"] = e["annonce"][:2]                     # l'annonce telle que l'écrivait la première version
-    assert len(tour()) == 1 and not tour()
+    assert bot.p.approuve(W) and not tour()             # il l'était dès le départ : la liste le montre
+    assert "✅ <Toto>" in c.sans_balises(bot.annonce_traders())
+    e["annonce"] = [-1, e["annonce"][1]]                # l'annonce telle que l'écrivait la première version
+    assert "✅ <Toto> : 45%" in c.sans_balises(tour()[0]) and len(bot.messages) == 1 and not tour()
 
     copies("B", 14, -7)                                 # il perd : A, qui attendait, prend sa place
-    assert len(tour()) == 1 and noms() == ["A", "C", "W"] and [t["nom"] for t in e["trouves"]] == ["A", "B", "C"]
+    assert "Arrive : 🧪 A : 2% (0 copie)\nLaisse sa place : B\n" in c.sans_balises(tour()[0]) and len(bot.messages) == 1
+    assert noms() == ["A", "C", "W"] and [t["nom"] for t in e["trouves"]] == ["A", "B", "C"]
     copies("B", 15, -7)                                 # presque plus aucune chance : écarté
     assert not tour() and [t["nom"] for t in e["trouves"]] == ["A", "C"]
     copies("C", 10, 1.0)
     assert not bot.p.approuve("C" * 44)                 # +10 % sur 10 copies, avec ce passé : c'est trop peu
     e["trouves"][-1]["resultat"] = "+30% par copie, à 15% près (40 coins)"
-    assert bot.p.approuve("C" * 44) and "Chances qu'il soit vraiment bon : 92%\n   <code>CCC" in tour()[0]
-    assert "C a réussi son essai</b> : +10% par copie en moyenne, sur 10 copies" in bot.messages[1]
-    assert "maintenant 92% de chances d'être vraiment bon" in bot.messages[1] and "/argent" in bot.messages[1]
-    assert len(bot.messages) == 2 and not tour()        # dit une seule fois
+    assert bot.p.approuve("C" * 44) and "C a réussi son essai</b> : +10% par copie en moyenne, sur 10 copies" in tour()[0]
+    assert "maintenant 92% de chances d'être vraiment bon" in bot.messages[0] and "/argent" in bot.messages[0]
+    assert len(bot.messages) == 1 and not tour()        # dit une seule fois
+    assert "✅ C : 92% (10 copies)" in c.sans_balises(bot.annonce_traders())
+    e["reel"]["etat"] = "actif"
+    assert "💰 C : 92% (10 copies)" in c.sans_balises(bot.annonce_traders())
+    e["reel"]["etat"] = "eteint"
+    copies("C", 13, -2)                                 # trois copies perdues de suite : il doit refaire ses preuves
+    assert "<b>C</b> n'a plus que 42% de chances d'être vraiment bon : il repasse à l'essai" in tour()[0]
+    assert len(bot.messages) == 1 and not tour()
     copies("C", 15, -.1, e["reel"])                     # mais il perd en vrai
     assert len(tour()) == 1 and noms() == ["A", "W"]
     copies("A", 60, 6.0)
@@ -678,7 +688,8 @@ def test_choisir_traders(bot, monkeypatch):
     assert len(tour()) == 1 and noms() == ["W"]
 
     monkeypatch.setenv("COPIEUR_WALLETS", f"{X}, pas-un-wallet")
-    assert "non vérifié" in tour()[0] and noms() == ["W", "X"]
+    assert f"Arrive : • {X} (ajouté par toi, non vérifié)\n" in c.sans_balises(tour()[0]) and noms() == ["W", "X"]
+    assert f"\n• {X} (ajouté par toi, non vérifié)\n" in c.sans_balises(bot.annonce_traders())
 
     bot.chercheur = types.SimpleNamespace(e={"etudies": 1234, "espoirs": {}})
     assert bot.annonce_traders().endswith(f"jour et nuit (déjà étudiés : {c.milliers(1234)}).")

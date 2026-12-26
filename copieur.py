@@ -608,7 +608,7 @@ def duree(secondes):
 
 
 def sans_balises(texte):
-    return html.unescape(re.sub(r"</?(b|code)>", "", texte))
+    return html.unescape(re.sub(r"</?(b|code|a)( [^>]*)?>", "", texte))
 
 
 def net(lamports, frais=FRAIS_ORDRE):
@@ -1213,11 +1213,18 @@ class Copieur:
         prouves = sorted(filter(self.p.approuve, self.traders))
         annonce = [e["selection"]["date"], sorted(self.traders), prouves]
         if annonce != avant:
-            await self.dire(self.annonce_traders())
+            # La première version du bot n'écrivait pas la liste de ceux qui ont fait leurs preuves.
+            deja = avant[2] if len(avant) > 2 else []
+            if annonce[0] != (avant or [None])[0] or not self.traders:
+                await self.dire(self.annonce_traders())
+            elif annonce[1] != suivis:
+                await self.dire(self.annonce_changement(suivis))
             for w in prouves:
-                # La première version du bot n'écrivait pas la liste de ceux qui ont fait leurs preuves.
-                if w in e["traders"] and w not in (avant[2] if len(avant) > 2 else []):
+                if w in e["traders"] and w not in deja:
                     await self.dire(self.annonce_reussite(w))
+            for w in {*deja} & self.traders - {*prouves}:
+                await self.dire(f"⚠️ <b>{radar.esc(self.p.nom(w))}</b> n'a plus que {self.p.chances(w):.0%} de chances d'être "
+                                "vraiment bon : il repasse à l'essai, en argent fictif.")
             e["annonce"] = annonce
             self.p.sauver()
 
@@ -1231,25 +1238,36 @@ class Copieur:
                     "C'est bon signe, pas une garantie : la suite est souvent moins bonne que l'essai.\n"
                     "Pour mettre de l'argent, si tu le veux, commence petit : /argent"))
 
+    def ligne(self, wallet):
+        """« 🧪 Toto : 56% (3 copies) », avec un lien vers ses trades."""
+        if wallet not in {t["wallet"] for t in self.p.fiches()}:
+            return f"• <code>{wallet}</code> (ajouté par toi, non vérifié)"
+        copies = self.p.copies(wallet)[0]
+        icone = "🧪" if not self.p.approuve(wallet) else "💰" if self.p.e["reel"]["etat"] == "actif" else "✅"
+        return (f'{icone} <a href="https://solscan.io/account/{wallet}">{radar.esc(self.p.nom(wallet))}</a> : '
+                f"{self.p.chances(wallet):.0%} ({copies} copie{'s' * (copies > 1)})")
+
     def annonce_traders(self):
-        lignes = []
-        for t in sorted(self.p.fiches(), key=lambda t: -self.p.chances(t["wallet"])):
-            if t["wallet"] in self.traders:
-                lignes.append(f"• <b>{radar.esc(t['nom'])}</b> : {t['resultat']}\n"
-                              f"   Chances qu'il soit vraiment bon : {self.p.chances(t['wallet']):.0%}" + (
-                    f"\n   🧪 à l'essai en argent fictif ({self.p.copies(t['wallet'])[0]} copies sur {COPIES_REEL} au moins)"
-                    if not self.p.approuve(t["wallet"]) else
-                    "\n   💰 copié avec ton argent" if self.p.e["reel"]["etat"] == "actif" else "")
-                    + f"\n   <code>{t['wallet']}</code>")
-        if any("🧪" in ligne for ligne in lignes):
-            lignes.append("« Vraiment bon » : on gagnerait en le copiant longtemps. Un beau début est souvent de la "
-                          f"chance. L'essai est réussi à {CHANCE_REEL:.0%}, après {COPIES_REEL} copies au moins.")
-        lignes += [f"• <code>{w}</code> (ajouté par toi, non vérifié)" for w in sorted(wallets_manuels())[:20]]
+        """Toute la liste, du meilleur au moins bon."""
+        lignes = [self.ligne(w) for w in sorted(sorted(self.traders), key=lambda w: -self.p.chances(w))[:30]]
+        if any(ligne[0] == "🧪" for ligne in lignes):
+            lignes.append(f"🧪 = à l'essai, en argent fictif. L'essai est réussi à {CHANCE_REEL:.0%}, après {COPIES_REEL} "
+                          "copies au moins.")
+        if lignes:
+            lignes.append("« Vraiment bon » : on gagnerait en le copiant longtemps. Un beau début est souvent de la chance.")
         etudies = f"déjà étudiés : {milliers(self.chercheur.e['etudies'])}" if self.chercheur else ""
         if self.chercheur and self.chercheur.e["espoirs"]:
             etudies += f", prometteurs à revoir : {len(self.chercheur.e['espoirs'])}"
-        return ("🔎 <b>Traders suivis</b>\n" + "\n".join(lignes) if lignes else AUCUN) + (
-            f"\nJ'en cherche d'autres jour et nuit ({etudies})." if self.chercheur else "")
+        return ("🔎 <b>Traders suivis, et leurs chances d'être vraiment bons</b>\n" + "\n".join(lignes)
+                if lignes else AUCUN) + (f"\nJ'en cherche d'autres jour et nuit ({etudies})." if self.chercheur else "")
+
+    def annonce_changement(self, avant):
+        """Seulement ce qui change depuis la dernière annonce."""
+        return "\n".join(
+            ["🔄 <b>Les traders suivis changent</b>"]
+            + [f"Arrive : {self.ligne(w)}" for w in sorted(self.traders - {*avant})]
+            + [f"Laisse sa place : {radar.esc(self.p.nom(w))}" for w in sorted({*avant} - self.traders)]
+            + ["/traders pour voir toute la liste."])
 
     async def boucle_recherche(self):
         """Étudie un trader après l'autre, sans fin et sans gêner la copie."""
