@@ -201,7 +201,8 @@ def test_achat_puis_ventes(bot, monkeypatch):
     jouer(bot, monkeypatch, tx(1, 500, 250), tx(1, 250, 0))
     assert not bot.p.positions
     assert bot.p.e["solde"] > 10.08
-    assert bot.p.e["traders"][W]["gagnantes"] == 1
+    s = bot.p.e["traders"][W]
+    assert s["gagnantes"] == 1 and s["carres"] == pytest.approx(s["parts"] ** 2) and s["parts"] == pytest.approx(.93, abs=.01)
     assert c.Portefeuille(bot.p.fichier).e == bot.p.e
     assert "&lt;Toto&gt; : +0.093 SOL, copies gagnantes : 1 sur 1" in bot.bilan()
     assert "10.09 SOL (+0.9%)" in bot.bilan()
@@ -579,8 +580,9 @@ def test_choisir_traders(bot, monkeypatch):
         asyncio.run(bot.choisir_traders())
         return bot.messages
 
-    def copies(lettre, n, parts, compte=e):
-        compte["traders"][lettre * 44] = {"copies": n, "gagnantes": 1, "gain": parts / 10, "parts": parts}
+    def copies(lettre, n, parts, compte=e, carres=0):
+        compte["traders"][lettre * 44] = {"copies": n, "gagnantes": 1, "gain": parts / 10, "parts": parts,
+                                          "carres": carres or parts ** 2 / n}
     assert ["&lt;Toto&gt;" in m for m in tour()] == [True] and noms() == ["W"]
     assert not tour()                                   # rien de nouveau : pas de message
     e["trouves"] += [dict(wallet=l * 44, nom=l, resultat="+9%", note=n, depuis=time.time())
@@ -594,6 +596,8 @@ def test_choisir_traders(bot, monkeypatch):
 
     copies("B", 15, -.1)                                # perdant : écarté, A prend sa place
     assert len(tour()) == 1 and noms() == ["A", "C", "W"]
+    copies("C", 20, 5.0, carres=6.0 ** 2 + 19 * (1 / 19) ** 2)  # un coin à +600 % et 19 petites pertes : de la chance
+    assert not bot.p.approuve("C" * 44)
     copies("C", 20, 2.0)                                # 20 copies à +10 % : assez sûr
     assert bot.p.approuve("C" * 44) and "à l'essai" in tour()[0]
     copies("C", 15, -.1, e["reel"])                     # mais il perd en vrai

@@ -372,8 +372,9 @@ class Portefeuille:
         for p in self.positions.values():  # notés par une version plus ancienne du bot
             p.setdefault("reel", False)
             p.setdefault("mise", MISE)
-        for s in self.e["traders"].values():
+        for s in [*self.e["traders"].values(), *self.e["reel"]["traders"].values()]:
             s.setdefault("parts", s["gain"] / MISE)
+            s.setdefault("carres", s["parts"] ** 2)
         liste = json.loads(TRADERS.read_text(encoding="utf-8"))
         if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
             self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]})
@@ -444,11 +445,13 @@ class Portefeuille:
         p["cout"] -= cout
         p["gain"] += gain
         if p["quantite"] <= 0:
-            s = compte["traders"].setdefault(p["trader"], {"copies": 0, "gagnantes": 0, "gain": 0.0, "parts": 0.0})
+            s = compte["traders"].setdefault(p["trader"], {
+                "copies": 0, "gagnantes": 0, "gain": 0.0, "parts": 0.0, "carres": 0.0})
             s["copies"] += 1
             s["gagnantes"] += p["gain"] > 0
             s["gain"] += p["gain"]
             s["parts"] += p["gain"] / p["mise"]  # en nombre de mises
+            s["carres"] += (p["gain"] / p["mise"]) ** 2
             del self.positions[mint]
         self.e["mouvement"] = True
         self.sauver()
@@ -470,7 +473,10 @@ class Portefeuille:
         if any(t["wallet"] == wallet and t.get("verifie") for t in self.e["selection"]["traders"]):
             return True
         s = self.e["traders"].get(wallet)
-        return bool(s) and s["copies"] >= COPIES_REEL and s["parts"] >= GAIN_REEL * s["copies"]
+        # Un seul gros coup de chance ne suffit pas : le gain moyen doit dépasser son erreur type. Avec la moyenne
+        # au carré comparée à la variance / n, tout se simplifie en : somme au carré > somme des carrés.
+        return (bool(s) and s["copies"] >= COPIES_REEL and s["parts"] >= GAIN_REEL * s["copies"]
+                and s["parts"] ** 2 > s["carres"])
 
     def fiches(self):
         """Les traders conseillés, puis ceux que le bot essaie."""
