@@ -346,6 +346,8 @@ def test_qui_etudier(chaine, x, monkeypatch, capsys):
     assert x.suivant() == (BON, "toto")
     fiche = x.tour()
     assert (fiche["wallet"], fiche["nom"]) == (BON, "toto") and "+88%" in fiche["resultat"]
+    assert c.lire_resultat(fiche["resultat"])[:2] == pytest.approx((40, 40 * .88)) and c.gain_attendu(
+        *c.lire_resultat(h.texte([.5, -.4, 2, -.1] * 10))) == pytest.approx(c.gain_attendu(40, 20, 44.2), abs=.003)
     chaine.fois = [.9]
     assert x.suivant() == (NUL, NUL) and x.tour() is None
     assert "✅ toto" in (journal := capsys.readouterr().out) and "❌ NNNN" in journal

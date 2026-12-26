@@ -658,7 +658,7 @@ def test_personne_de_prouve(banque, monkeypatch):
     fiche, reel = b.p.e["selection"]["traders"][0], b.p.e["reel"]
     del fiche["verifie"]
     texte, = ecrire(b, "/argent")
-    assert "garde ton argent" in texte and "20 copies, à +10% ou plus" in texte
+    assert "garde ton argent" in texte and "10 copies, et de quoi espérer au moins +3% par copie" in texte
     assert not c.CLE.exists() and not b.wallet and reel["etat"] == "eteint"
     fiche["verifie"] = True
     assert "Envoie des SOL" in ecrire(b, "/argent")[0] and reel["etat"] == "attente"
@@ -670,7 +670,7 @@ def test_personne_de_prouve(banque, monkeypatch):
     b.messages.clear()
     jouer(b, banque, tx(**ACHAT))
     assert "Achat fictif" in b.messages[0] and juste(b, banque) and len(banque.commandes) == 2
-    b.p.e["traders"][W] = {"copies": 20, "gagnantes": 12, "gain": 1.0, "parts": 4.0, "carres": 5.0}
+    b.p.e["traders"][W] = {"copies": 20, "gagnantes": 12, "gain": 1.0, "parts": 14.0, "carres": 15.0}
     b.messages.clear()
     asyncio.run(b.choisir_traders())
     assert "Toto a réussi son essai" in b.messages[1] and "maintenant avec ton argent" in b.messages[1]

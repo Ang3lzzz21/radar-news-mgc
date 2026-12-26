@@ -95,7 +95,8 @@ ALLER_RETOUR_MAX = 0.15  # perte maximale acceptée si on revendait aussitôt
 VENTE_MIN = 0.25         # les petites ventes du trader sont regroupées jusqu'à 25 %
 RESTE_MIN = 0.20         # on ne garde pas moins de 20 % d'une mise : les frais la mangeraient
 ESSAIS_SANS_ROUTE = 40   # revente impossible autant de fois de suite : perte totale
-ESSAI_TRADER = 15        # après ce nombre de copies, un trader perdant est écarté
+ESSAI_TRADER = 15        # après ce nombre de copies, un trader dont on n'attend plus rien est écarté
+ESSAI_MAX = 40           # après ce nombre de copies, un trader toujours pas approuvé laisse sa place
 SOMMEIL_J = 14           # jours sans trade avant qu'un trader trouvé par le bot laisse sa place
 ESSAI_J, ESSAI_COPIES = 30, 5  # à l'essai depuis tant de jours avec moins de copies : on ne peut pas le copier
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
@@ -116,11 +117,15 @@ PERTE_JOUR_REELLE = 0.2  # part de son argent perdue dans la journée : on atten
 PERTE_REELLE_MAX = 0.5   # part de son argent perdue : on n'achète plus sans son accord
 FRAIS_MAX = 0.05         # frais de réseau acceptés, en part de la mise
 ORDRES_RATES = 3         # essais avant d'abandonner un achat
-COPIES_REEL, GAIN_REEL = 20, 0.10  # copies fictives, et gain moyen, avant de suivre un trader pour de vrai
+COPIES_REEL, GAIN_REEL = 10, 0.03  # copies fictives, et gain attendu par copie, avant de suivre un trader pour de vrai
 
 RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de déplacer le repère
 
-# Choix des traders
+# Choix des traders. Un beau résultat est toujours en partie de la chance : on part de ce que vaut d'habitude un trader
+# prometteur (gain moyen, et écart entre traders), et chaque copie connue rapproche l'estimation de ses résultats à lui.
+# Vérifié sur 353 traders et 60 000 copies : quand elle annonce -13 %, les 20 suivantes donnent -13 % ; -6 %, -6 %.
+NIVEAU_DEPART, NIVEAU_ECART = -0.12, 0.09
+ABANDON = -0.05          # gain attendu par copie : en dessous, il laisse sa place
 COUT_ORDRE = 0.03        # frais du pool, prix un peu moins bon et réseau, à chaque ordre
 ECART_ACHAT, ECART_VENTE = 0.05, 0.03  # supposés pour le premier tri, puis mesurés
 
@@ -268,6 +273,23 @@ def gain_copie(p, actuel=0.0, hausse=ECART_ACHAT, baisse=ECART_VENTE):
     if p["fin"] is None:
         recu += garde * min(GAIN_MAX, actuel / p["prix"] * frais)
     return recu - 1
+
+
+def gain_attendu(copies, somme, carres):
+    """Gain par copie à attendre d'un trader, une fois la chance retirée, d'après ses copies passées : leur nombre,
+    la somme de leurs gains et celle de leurs carrés."""
+    variance = max(0.3, (carres - somme ** 2 / copies) / copies) if copies else 1
+    poids = 1 / NIVEAU_ECART ** 2
+    return (NIVEAU_DEPART * poids + somme / variance) / (poids + copies / variance)
+
+
+def lire_resultat(texte):
+    """« +27% par copie, à 18% près (55 coins) » : ce que `gain_attendu` veut savoir de ces copies."""
+    m = re.match(r"([+-]\d+)% par copie, à (\d+)% près \((\d+) coins", texte)
+    if not m:
+        return 0, 0, 0
+    gain, marge, copies = int(m[1]) / 100, int(m[2]) / 100, int(m[3])
+    return copies, copies * gain, copies * (copies * (marge / 1.64) ** 2 + gain ** 2)
 
 
 def par_paquets(chemin, champ, mints, taille):
@@ -485,26 +507,34 @@ class Portefeuille:
         self.sauver()
         return gain
 
+    def copies(self, wallet):
+        """Ses copies, fictives et vraies : leur nombre, la somme de leurs gains (en mises) et celle de leurs carrés."""
+        comptes = [compte["traders"].get(wallet, {}) for compte in (self.e, self.e["reel"])]
+        return [sum(s.get(cle, 0) for s in comptes) for cle in ("copies", "parts", "carres")]
+
+    def attendu(self, wallet):
+        """Gain par copie à attendre de lui, d'après son passé, étudié avant de le suivre, et ses copies."""
+        passe = next((t["resultat"] for t in self.e["selection"]["traders"] + self.e["trouves"]
+                      if t["wallet"] == wallet), "")
+        return gain_attendu(*map(sum, zip(lire_resultat(passe), self.copies(wallet))))
+
     def ecartes(self):
-        """Ceux dont les copies n'ont rien rapporté, en vrai ou en tout."""
-        def compter(*comptes):
-            total = {}
-            for compte in comptes:
-                for w, s in compte["traders"].items():
-                    copies, parts = total.get(w, (0, 0.0))
-                    total[w] = copies + s["copies"], parts + s["parts"]
-            return {w for w, (copies, parts) in total.items() if copies >= ESSAI_TRADER and parts <= 0}
-        return compter(self.e["reel"]) | compter(self.e, self.e["reel"])
+        """Ceux dont on n'attend plus rien, dont l'essai n'a pas suffi, ou dont les vraies copies perdent."""
+        def fini(wallet):
+            copies, reel = self.copies(wallet)[0], self.e["reel"]["traders"].get(wallet, {"copies": 0})
+            return (copies >= ESSAI_TRADER and self.attendu(wallet) < ABANDON
+                    or copies >= ESSAI_MAX and not self.approuve(wallet)
+                    or reel["copies"] >= ESSAI_TRADER and reel["parts"] <= 0)
+        return {w for w in {*self.e["traders"], *self.e["reel"]["traders"]} if fini(w)}
 
     def approuve(self, wallet):
-        """Assez sûr pour du vrai argent : étudié à fond, ou il a fait ses preuves en argent fictif."""
+        """Assez sûr pour du vrai argent : étudié à fond, ou son essai confirme ce que son passé laissait espérer."""
         if any(t["wallet"] == wallet and t.get("verifie") for t in self.e["selection"]["traders"]):
             return True
-        s = self.e["traders"].get(wallet)
-        # Un seul gros coup de chance ne suffit pas : le gain moyen doit dépasser son erreur type. Avec la moyenne
-        # au carré comparée à la variance / n, tout se simplifie en : somme au carré > somme des carrés.
-        return (bool(s) and s["copies"] >= COPIES_REEL and s["parts"] >= GAIN_REEL * s["copies"]
-                and s["parts"] ** 2 > s["carres"])
+        # Une fois approuvé, il le reste tant qu'on peut en attendre un gain : sinon, il changerait sans cesse d'avis.
+        deja = any(wallet in prouves for prouves in (self.e.get("annonce") or [])[2:])
+        copies, somme, _ = self.copies(wallet)
+        return copies >= COPIES_REEL and somme > 0 and self.attendu(wallet) >= (0 if deja else GAIN_REEL)
 
     def souple(self, wallet):
         return any(t["wallet"] == wallet and t.get("souple") for t in self.e["selection"]["traders"])
@@ -1137,12 +1167,9 @@ class Copieur:
 
         def garde(t):
             w = t["wallet"]
-            copies = e["traders"].get(w, {"copies": 0})["copies"]
             if w in ecartes | conseilles:
                 return False
-            if not self.p.approuve(w) and copies >= 2 * COPIES_REEL:
-                return False  # ni perdant, ni assez bon : il laisse sa place
-            if t.get("essai") and copies < ESSAI_COPIES and time.time() - t["depuis"] > ESSAI_J * 86400:
+            if t.get("essai") and self.p.copies(w)[0] < ESSAI_COPIES and time.time() - t["depuis"] > ESSAI_J * 86400:
                 return False
             return time.time() - max(t["depuis"], e["reperes"].get(w, {}).get("heure", 0)) < SOMMEIL_J * 86400
 
@@ -1168,9 +1195,10 @@ class Copieur:
             self.p.sauver()
 
     def annonce_reussite(self, wallet):
-        s = self.p.e["traders"][wallet]
-        return (f"✅ <b>{radar.esc(self.p.nom(wallet))} a réussi son essai</b> : {s['parts'] / s['copies']:+.0%} par copie "
-                f"en moyenne, sur {s['copies']} copies fictives.\n" + (
+        copies, somme, _ = self.p.copies(wallet)
+        return (f"✅ <b>{radar.esc(self.p.nom(wallet))} a réussi son essai</b> : {somme / copies:+.0%} par copie "
+                f"en moyenne, sur {copies} copies fictives. Sans la chance, on peut en attendre environ "
+                f"{self.p.attendu(wallet):+.0%}.\n" + (
                     "Je le copie maintenant avec ton argent. /stop pour arrêter."
                     if self.p.e["reel"]["etat"] == "actif" else
                     "C'est bon signe, pas une garantie : la suite est souvent moins bonne que l'essai.\n"
@@ -1180,14 +1208,15 @@ class Copieur:
         lignes = []
         for t in self.p.fiches():
             if t["wallet"] in self.traders:
-                copies = self.p.e["traders"].get(t["wallet"], {"copies": 0})["copies"]
-                lignes.append(f"• <b>{radar.esc(t['nom'])}</b> : {t['resultat']}" + (
-                    f"\n   🧪 à l'essai en argent fictif ({copies} copies sur {COPIES_REEL})"
+                lignes.append(f"• <b>{radar.esc(t['nom'])}</b> : {t['resultat']}\n"
+                              f"   Sans la chance : environ {self.p.attendu(t['wallet']):+.0%}" + (
+                    f"\n   🧪 à l'essai en argent fictif ({self.p.copies(t['wallet'])[0]} copies sur {COPIES_REEL} au moins)"
                     if not self.p.approuve(t["wallet"]) else
                     "\n   💰 copié avec ton argent" if self.p.e["reel"]["etat"] == "actif" else "")
                     + f"\n   <code>{t['wallet']}</code>")
         if any("🧪" in ligne for ligne in lignes):
-            lignes.append("Ces gains passés sont sans doute en partie de la chance : l'essai sert à le savoir.")
+            lignes.append("« Sans la chance » : ce qu'on peut attendre de leurs prochaines copies. L'essai est réussi si "
+                          f"c'est encore {GAIN_REEL:+.0%} ou plus après {COPIES_REEL} copies.")
         lignes += [f"• <code>{w}</code> (ajouté par toi, non vérifié)" for w in sorted(wallets_manuels())[:20]]
         etudies = f"déjà étudiés : {milliers(self.chercheur.e['etudies'])}" if self.chercheur else ""
         if self.chercheur and self.chercheur.e["espoirs"]:

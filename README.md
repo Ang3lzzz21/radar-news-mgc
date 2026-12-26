@@ -133,26 +133,29 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les neuf plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
 
-| À l'essai | Copies | Gain moyen par copie | Copies gagnantes |
-|---|---|---|---|
-| miloshquant | 55 | +27 % (entre +9 % et +45 %) | 45 % |
-| 6K9g…EUDu | 27 | +24 % (entre +5 % et +43 %) | 70 % |
-| AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | 61 % |
-| 6fx9…KXeb | 30 | +18 % (entre −11 % et +47 %) | 40 % |
-| AloneEarly | 36 | +15 % (entre −4 % et +34 %) | 50 % |
-| CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | 34 % |
-| 9phe…5vZh | 41 | +12 % (entre −14 % et +38 %) | 37 % |
-| GMEs…Q6f6 | 110 | +6 % (entre −8 % et +19 %) | 35 % |
-| ALxK…yK19 | 125 | +4 % (entre −3 % et +11 %) | 42 % |
+| À l'essai | Copies | Gain moyen par copie | Sans la chance | Copies gagnantes |
+|---|---|---|---|---|
+| miloshquant | 55 | +27 % (entre +9 % et +45 %) | +4 % | 45 % |
+| 6K9g…EUDu | 27 | +24 % (entre +5 % et +43 %) | +2 % | 70 % |
+| AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | +2 % | 61 % |
+| Fqtw…Wv8q | 12 | +22 % (entre −2 % et +47 %) | −4 % | 50 % |
+| BaaF…gKoG | 32 | +17 % (entre −7 % et +40 %) | −4 % | 34 % |
+| AloneEarly | 36 | +15 % (entre −4 % et +34 %) | −2 % | 50 % |
+| CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | −3 % | 34 % |
+| HSvv…Exmq | 31 | +10 % (entre −5 % et +25 %) | −2 % | 45 % |
+| ALxK…yK19 | 125 | +4 % (entre −3 % et +11 %) | 0 % | 42 % |
 
-**Ces chiffres sont trop beaux.** En choisissant les meilleurs parmi des milliers, on choisit aussi les plus chanceux. Pour mesurer cette chance, 457 wallets prometteurs ont été rejugés sur d'anciens trades qui n'avaient pas servi à les choisir (80 000 copies, en supposant qu'on achète 5 % plus cher qu'eux et qu'on revend 3 % moins cher) :
+**Les gains moyens sont trop beaux** : en choisissant les meilleurs parmi des milliers, on choisit aussi les plus chanceux. La colonne « sans la chance » est la plus honnête. On part de ce que vaut d'habitude un trader prometteur (−12 % par copie), et chaque copie connue rapproche l'estimation de ses résultats à lui. Vérifié sur 353 traders et 60 000 copies qui n'avaient pas servi à les choisir, avec des frais comptés plus larges :
 
-| | Gain moyen par copie |
+| Quand l'estimation annonçait | les 20 copies suivantes ont donné |
 |---|---|
-| Tous ces wallets | −16 % |
-| Les 60 copies qui suivent un essai réussi (20 copies à +10 % ou plus, sans coup de chance isolé) | −8 %, à 3 % près |
+| −20 % | −20 % |
+| −13 % | −13 % |
+| −9 % | −10 % |
+| −6 % | −6 % |
+| −2 % (3 traders seulement) | −6 %, à 6 % près |
 
-L'essai écarte donc les plus mauvais traders, mais il ne suffit pas : en moyenne, ceux qui le réussissent ne gagnent pas encore. Rien ne prouve pour l'instant qu'on gagne de l'argent en les copiant.
+Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai si, après au moins 10 copies fictives, on peut encore attendre de lui +3 % ou plus par copie.
 
 Attention à AKzv…jgjZ : quelques wallets détiennent au départ la moitié de ses coins, qui finissent presque tous à zéro. Pour lui seul, le copieur accepte cette concentration.
 
@@ -168,7 +171,7 @@ Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : t
 
 1. Il étudie un trader après l'autre : d'abord près de 200 traders prometteurs à qui il manque des preuves (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
 2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades. S'il est prometteur mais que les preuves manquent, il le revoit dix jours plus tard.
-3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, et pas grâce à un seul coup de chance, il peut être copié avec du vrai argent : c'est bon signe, pas une garantie, et la suite est souvent moins bonne que l'essai. Après 15 copies sans gain, il est écarté.
+3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 10 copies, s'il gagne et si l'on peut attendre de lui au moins +3 % par copie, une fois la chance retirée, il peut être copié avec du vrai argent : c'est bon signe, pas une garantie, et la suite est souvent moins bonne que l'essai. Il laisse sa place si l'on n'en attend plus rien après 15 copies, ou s'il n'a toujours pas convaincu après 40.
 
 Les traders copiables sont rares : environ un sur mille. Il peut donc se passer des jours, parfois des semaines, entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
 
