@@ -152,7 +152,7 @@ Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : t
 
 1. Il étudie un trader après l'autre : d'abord près de 300 gagnants de fomo jamais étudiés (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
 2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades.
-3. Il l'essaie ensuite **en argent fictif**, cinq traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, il peut être copié avec du vrai argent. Après 15 copies sans gain, il est écarté.
+3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, il peut être copié avec du vrai argent. Après 15 copies sans gain, il est écarté.
 
 Ce tri a-t-il un sens ? Appliqué à des dates passées sur les 97 traders déjà étudiés, oui : ceux qui le réussissaient ont rapporté environ +30 % par copie dans les 30 jours suivants, contre −3 % pour les autres (en supposant qu'on achète 5 % plus cher qu'eux). C'est un indice, pas une preuve : ils n'étaient que six, et tous choisis parmi des gagnants.
 

@@ -570,7 +570,7 @@ def test_bouges(bot, monkeypatch):
 
 def test_choisir_traders(bot, monkeypatch):
     """Les traders conseillés, puis ceux que le bot trouve : essayés un peu, gardés s'ils gagnent."""
-    monkeypatch.setattr(c, "NB_TRADERS", 3)
+    monkeypatch.setattr(c, "TRADERS_MAX", 3)
     e, jour = bot.p.e, 86400
     noms = lambda: sorted(w[0] for w in bot.traders)
 

@@ -76,7 +76,7 @@ CAPITAL = reglage("COPIEUR_CAPITAL", 10.0)            # SOL fictifs au départ
 MISE = reglage("COPIEUR_MISE", 0.1)                   # SOL par achat
 POSITIONS_MAX = reglage("COPIEUR_POSITIONS_MAX", 30)
 PERTE_JOUR_MAX = reglage("COPIEUR_PERTE_JOUR_MAX", 0.5)  # SOL : plus d'achat au-delà
-NB_TRADERS = reglage("COPIEUR_NB_TRADERS", 5)
+TRADERS_MAX = reglage("COPIEUR_TRADERS_MAX", 10)       # suivis en même temps, essais compris
 LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_MIN", 4000.0)  # USD
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
@@ -97,7 +97,7 @@ ESSAI_J, ESSAI_COPIES = 30, 5  # à l'essai depuis tant de jours avec moins de c
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
 PAUSE_VEILLE = 0.5       # secondes entre deux regards sur les comptes des traders
 PAUSES_RECHERCHE = 0.5, 0.5, 1, 1, 2, 3, 5, 7  # secondes entre deux recherches du trade qui a fait bouger un compte
-RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet
+RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
 ARCHIVES = 60            # secondes laissées à Solana quand il doit fouiller ses archives
 SILENCE_MAX = 600        # secondes sans réponse de Solana avant de prévenir sur Telegram
 
@@ -1106,7 +1106,7 @@ class Copieur:
 
         e["trouves"] = [t for t in e["trouves"] if garde(t)]
         # Un trader à l'essai garde sa place : sinon, l'essai ne finirait jamais.
-        places = NB_TRADERS - len(conseilles - ecartes) - sum(bool(t.get("essai")) for t in e["trouves"])
+        places = TRADERS_MAX - len(conseilles - ecartes) - sum(bool(t.get("essai")) for t in e["trouves"])
         attente = sorted((t for t in e["trouves"] if not t.get("essai")), key=lambda t: -t["note"])
         for t in attente[:max(0, places)]:
             t.update(essai=True, depuis=time.time())
@@ -1202,8 +1202,9 @@ class Copieur:
                 if not depuis:  # une seule ligne par panne
                     print(f"Comptes des traders illisibles : {e}", flush=True)
                 depuis = depuis or time.time()
+            rythme = RELECTURE_S * max(1, len(wallets) / 5)  # Solana n'accepte qu'une question par seconde
             for w in wallets:
-                if (w not in relectures or relectures[w].done()) and time.time() - relus.get(w, 0) > RELECTURE_S:
+                if (w not in relectures or relectures[w].done()) and time.time() - relus.get(w, 0) > rythme:
                     relus[w], relectures[w] = time.time(), self.lancer(self.rattraper(w))
             if depuis and not prevenu and time.time() - depuis > SILENCE_MAX:
                 prevenu = True
