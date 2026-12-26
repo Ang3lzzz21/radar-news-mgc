@@ -84,6 +84,21 @@ def test_refus_token():
     assert c.refus_token({**BON, "liquidity": 2000}) and c.refus_token({**BON, "liquidity": 2000}, souple=True)
 
 
+def test_trop_vite():
+    def il_y_a(minutes):  # une date comme Jupiter les écrit
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60 * minutes))
+    vite = {**BON, "createdAt": il_y_a(8), "graduatedAt": il_y_a(3)}
+    assert c.refus_token(vite) == c.refus_token(vite, souple=True) == (
+        "monté trop vite : né il y a moins d'un quart d'heure, et déjà sur le grand marché")
+    assert c.refus_token({**vite, "graduatedAt": None}) == ""                 # encore sur sa plateforme de lancement
+    assert c.refus_token({**vite, "createdAt": il_y_a(16)}) == ""
+    assert c.refus_token({**vite, "firstPool": {"createdAt": il_y_a(16)}}) == ""        # échangé depuis plus longtemps
+    assert c.refus_token({**vite, "createdAt": None, "firstPool": {"createdAt": il_y_a(8)}}) != ""
+    assert c.refus_token({**vite, "createdAt": "0001-01-01T00:00:00Z"}) == ""                     # date inconnue
+    assert c.refus_token({**vite, "createdAt": None}) == c.refus_token({**vite, "createdAt": "hier"}) == ""
+    assert not c.trop_vite(vite, time.time() - 240)                         # à ce moment-là, il n'y était pas encore
+
+
 def test_lire_positions():
     def t(heure, sens, mint, quantite, dollars):
         return dict(heure=heure, sens=sens, mint=mint, quantite=quantite, dollars=dollars, repere=heure)

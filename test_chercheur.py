@@ -24,6 +24,7 @@ class Chaine:
         self.offre, self.offres_lues, self.inconnu = [20_000], [], ""  # chaque coin s'achète 1 $ : 20 000 $ en tout
         self.virements = 0                              # mouvements de dollars qui ne sont pas des trades
         self.ailleurs = 0                               # un coin sur tant est revendu dans une autre application, en SOL
+        self.vite, self.achats = 0, {}                  # un coin sur tant est monté trop vite ; heure de chaque achat
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -40,7 +41,14 @@ class Chaine:
         assert chemin == "/tokens/v2/search"
         self.offres_lues.append(query.count(",") + 1)
         return [{"id": m, "dev": self.createur, "usdPrice": self.actuel, "decimals": 6, "liquidity": self.liquidite,
-                 "circSupply": self.offre[int(m[1:4]) % len(self.offre)]} for m in query.split(",") if m != self.inconnu]
+                 "circSupply": self.offre[int(m[1:4]) % len(self.offre)], **self.dates(m)}
+                for m in query.split(",") if m != self.inconnu]
+
+    def dates(self, mint):
+        """Un coin sur `vite` : né cinq minutes avant l'achat du trader, sur le grand marché deux minutes après."""
+        vite = self.vite and int(mint[1:4]) % self.vite == 0
+        return {k: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.achats.get(mint, JOUR) - avant))
+                for k, avant in (("createdAt", 300 if vite else 3000), ("graduatedAt", 180 if vite else 2000))}
 
     def tx(self, signature, wallet, mint, heure, bloc, dollars, unites, prix, monnaie=USDC, solde=0):
         """Échange dans un marché dont les réserves donnent `prix` (en dollars par unité) après coup."""
@@ -66,7 +74,7 @@ class Chaine:
         self.txs = {k: t for k, t in self.txs.items() if not k.startswith("suite")}
         for i in range(self.coins):
             mint, heure, bloc, fois = f"T{i:03}" + "y" * 40, debut + i * JOUR * self.pas, 10**6 * (i + 1), self.fois[i % len(self.fois)]
-            arrivee = bloc + round(5 / h.BLOC)
+            arrivee, self.achats[mint] = bloc + round(5 / h.BLOC), heure
             for nom, t, x, dollars, unites, prix, suite in (
                     ("achat", heure, bloc, self.mise, self.mise * 10**6, 1e-6, self.apres[i % len(self.apres)]),
                     ("vente", heure + self.delai, bloc + 5000, -self.mise * fois, -self.mise * 10**6, 1e-6 * fois,
@@ -248,6 +256,14 @@ def test_gros_coins(chaine, x):
     chaine.inconnu = "T041" + "y" * 40                  # sans information, on le garde
     assert h.Chercheur(x.fichier).etudier(BON)[1].endswith("(41 coins)")
     assert max(chaine.offres_lues) <= 100
+
+
+def test_coins_montes_trop_vite(chaine, x):
+    """Le bot les refuse : l'étude ne les compte pas non plus."""
+    chaine.fois, chaine.vite = [.5, 2.0], 2                                                        # il perd sur ceux-là
+    assert x.etudier(BON)[:2] == (False, "trop peu de coins gardés assez longtemps (20)")
+    chaine.coins = 80
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
 
 
 def test_petites_mises(chaine, x):

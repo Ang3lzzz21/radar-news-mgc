@@ -114,7 +114,7 @@ class Chercheur:
         self.lectures = {}  # {méthode: heure de la dernière lecture}
         self.echecs = {}    # {wallet: études interrompues par une panne}
         self.sol = (0, 0)   # (heure, dollars pour un SOL)
-        self.offres = {}    # {mint: nombre d'unités qui existent}
+        self.fiches = {}    # {mint: (nombre d'unités qui existent, dates du coin)}
         self.releves = {}   # {signature: de combien le prix a bougé après ce trade}
         self.verifies = set()  # coins qu'il a l'air de garder, et dont on a cherché la vente ailleurs
         try:
@@ -232,16 +232,19 @@ class Chercheur:
 
     def copiables(self, trades):
         """Ses coins, du plus ancien au plus récent, sans ceux que le bot n'aurait pas copiés : déjà trop gros à son
-        achat, ou revendus avant que notre copie n'arrive."""
+        achat, montés trop vite, ou revendus avant que notre copie n'arrive."""
         limite = time.time() - RECENT_J * 86400
         positions = sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
                             and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
                            key=lambda p: p["debut"])
-        inconnus = [p["mint"] for p in positions if p["mint"] not in self.offres]
-        self.offres.update(dict.fromkeys(inconnus, 0))
+        inconnus = [p["mint"] for p in positions if p["mint"] not in self.fiches]
+        self.fiches.update(dict.fromkeys(inconnus, (0, {})))
         for fiches in c.par_paquets("/tokens/v2/search", "query", inconnus, 100):
-            self.offres.update((t["id"], (t.get("circSupply") or 0) * 10 ** t["decimals"]) for t in fiches)
-        return [p for p in positions if p["prix"] * self.offres[p["mint"]] <= c.CAP_MAX]
+            self.fiches.update((t["id"], ((t.get("circSupply") or 0) * 10 ** t["decimals"],
+                                          {k: t.get(k) for k in ("createdAt", "firstPool", "graduatedAt")}))
+                               for t in fiches)
+        return [p for p in positions for offre, dates in [self.fiches[p["mint"]]]
+                if p["prix"] * offre <= c.CAP_MAX and not c.trop_vite(dates, p["debut"])]
 
     def ventes_ailleurs(self, wallet, trades, liste):
         """Certains achètent dans fomo, puis revendent dans une autre application, en SOL : leur compte en dollars n'en
@@ -282,7 +285,7 @@ class Chercheur:
     def etudier(self, wallet):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement). La note d'un
         trader refusé est positive s'il est prometteur et qu'il lui manque seulement des preuves."""
-        for memoire in self.offres, self.releves, self.verifies:
+        for memoire in self.fiches, self.releves, self.verifies:
             memoire.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
         toutes = self.mouvements(wallet)
         signatures = [s for s in toutes if not s["err"]]

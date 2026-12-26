@@ -26,6 +26,7 @@ import urllib.parse
 import urllib.request
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import radar  # envoi Telegram
@@ -81,6 +82,7 @@ LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE", 2500.0)   # USD ; au-dessus d'un co
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
+JEUNE = 900              # secondes : un coin déjà sur le grand marché à cet âge est monté trop vite
 DUREE_MAX_J = reglage("COPIEUR_DUREE_MAX_J", 30.0)    # jours : au-delà, on vend même s'il garde
 RETARD_MAX = reglage("COPIEUR_RETARD_MAX", 90.0)      # minutes après le trader
 HAUSSE_MAX = reglage("COPIEUR_HAUSSE_MAX", 0.15)      # prix 15 % au-dessus du sien : trop tard
@@ -324,6 +326,20 @@ def analyser_tx(tx, wallet):
 
 # ---------------------------------------------------------------- filtre des tokens
 
+def trop_vite(t, heure):
+    """À cette heure-là, le coin avait-il moins d'un quart d'heure et déjà quitté sa plateforme de lancement pour le
+    grand marché ? Les copies y perdent le double : -30 % en moyenne contre -15 %, sur 3 490 copies de traders qui
+    gagnaient jusque-là. Et deux de ces coins sur cinq n'ont jamais été revendus. Date inconnue : on ne refuse pas."""
+    def date(texte):
+        try:
+            return datetime.fromisoformat(texte).timestamp()
+        except (TypeError, ValueError):
+            return None
+    naissance = [d for d in (date(t.get("createdAt")), date((t.get("firstPool") or {}).get("createdAt"))) if d]
+    passage = date(t.get("graduatedAt"))
+    return bool(naissance and passage and passage <= heure < min(naissance) + JEUNE)
+
+
 def refus_token(t, souple=False):
     """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus.
     `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets. Son étude compte déjà ceux
@@ -334,6 +350,8 @@ def refus_token(t, souple=False):
         return f"coin déjà trop gros ({milliers(t['mcap'])} $)"
     if liquidite < LIQUIDITE_MIN:
         return f"liquidité trop faible ({milliers(liquidite)} $)"
+    if trop_vite(t, time.time()):
+        return "monté trop vite : né il y a moins d'un quart d'heure, et déjà sur le grand marché"
     if audit.get("isSus"):
         return "signalé comme suspect par Jupiter"
     if audit.get("mintAuthorityDisabled") is not True:
