@@ -189,13 +189,14 @@ def test_qui_etudier(chaine, x, monkeypatch, capsys):
     assert x.suivant() == (NUL, NUL) and x.tour() is None
     assert "✅ toto" in (journal := capsys.readouterr().out) and "❌ NNNN" in journal
 
-    chaine.fomo = [{"signature": f"f{i}", "err": None} for i in range(4)] + [{"signature": "raté", "err": {}}]
-    for i, (w, solde, dollars) in enumerate((("P", 100, 50), ("R", 950, 80), (BON[0], 5000, 50), ("V", 0, -1200))):
+    chaine.fomo = [{"signature": f"f{i}", "err": None} for i in range(5)] + [{"signature": "raté", "err": {}}]
+    for i, (w, solde, dollars) in enumerate((("P", 100, 150), ("R", 950, 120), (BON[0], 5000, 500), ("V", 0, -1200),
+                                             ("S", 5000, 50))):
         chaine.txs[f"f{i}"] = chaine.tx(f"f{i}", w * 44, "M" * 44, time.time(), 1, dollars, 10**6 * dollars, 1e-6, solde=solde)
     x = h.Chercheur(x.fichier)                          # après un redémarrage, il reprend où il en était
     assert x.e["etudies"] == 2 and x.suivant()[0][0] in "RV" and len(x.e["file"]) == 1
     assert x.suivant()[0][0] in "RV" and x.e["file"] == []
-    x.e["vus"].update({w * 12: time.time() / JOUR for w in "PRV"})
+    x.e["vus"].update({w * 12: time.time() / JOUR for w in "PRVS"})
     assert x.suivant() is None and x.tour() is None
     x.e["vus"][BON[:12]] -= h.REVOIR_J + 1
     x.sauver()

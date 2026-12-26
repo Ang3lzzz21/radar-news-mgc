@@ -2,7 +2,7 @@
 ils sont tous publics, inscrits sur la blockchain Solana.
 
 1. Prend un trader : d'abord ceux de listes/candidats.txt, puis des wallets tirés au hasard parmi ceux
-   qui viennent de trader dans fomo avec une certaine somme sur leur compte.
+   qui viennent de faire un trade assez gros dans fomo, avec une certaine somme sur leur compte.
 2. Relit ses trades, du plus récent au plus ancien : aurait-on gagné à le copier ? La plupart sont
    écartés après quelques coins.
 3. Pour les meilleurs, relève le vrai prix des coins au moment où notre copie serait arrivée.
@@ -24,6 +24,7 @@ PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moit
 PATIENCE = 3600          # secondes : les archives de Solana tombent parfois en panne, et reviennent
 TIRAGE = 25              # trades lus à chaque tirage
 FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
+MISE_MIN = 100           # dollars dans ce trade : sur 91 traders relus, les 11 bons misaient tous plus de 87 $ en moyenne
 SIGNATURES_MIN = 40
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
 INACTIF_J = 7            # jours sans trader
@@ -162,7 +163,7 @@ class Chercheur:
             t = self.trade(tx, wallet)
             # Ses dollars avant l'achat, ou après la vente.
             fortune = max(solde(tx, wallet, c.USDC, cle) for cle in ("preTokenBalances", "postTokenBalances")) / 1e6
-            if t and fortune >= FORTUNE_MIN:
+            if t and fortune >= FORTUNE_MIN and t["dollars"] >= MISE_MIN:
                 self.e["file"].append(wallet)
         self.sauver()
 

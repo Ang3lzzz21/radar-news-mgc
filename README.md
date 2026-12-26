@@ -149,7 +149,7 @@ Pour le mode rapide, le vrai prix cinq secondes après lui a été relevé sur l
 
 Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : tous les trades de fomo sont publics, inscrits sur la blockchain Solana.
 
-1. Il étudie un trader après l'autre : d'abord 299 gagnants de fomo jamais étudiés (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de trader avec au moins 1 000 $ sur leur compte.
+1. Il étudie un trader après l'autre : d'abord près de 300 gagnants de fomo jamais étudiés (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
 2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades.
 3. Il l'essaie ensuite **en argent fictif**, cinq traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, il peut être copié avec du vrai argent. Après 15 copies sans gain, il est écarté.
 
