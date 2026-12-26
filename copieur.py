@@ -388,8 +388,9 @@ def trop_vite(t, heure):
 
 def refus_token(t, sol, souple=False):
     """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus. `sol` : dollars pour un SOL.
-    `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets. Son étude compte déjà ceux
-    qui s'effondrent ; la part du créateur, elle, annonce les pires et reste surveillée."""
+    `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets ou chez leur créateur. On les
+    copie tous, comme son étude les compte : écarter ceux du créateur évitait des pertes en septembre, mais faisait
+    rater les plus gros gains ensuite (+31 % en moyenne sur 19 de ces coins, contre +21 % sur 104 autres)."""
     audit, liquidite = t.get("audit") or {}, t.get("liquidity") or 0
     gros, createur = audit.get("topHoldersPercentage"), audit.get("devBalancePercentage") or 0
     if (t.get("mcap") or 0) > CAP_MAX:
@@ -404,10 +405,10 @@ def refus_token(t, sol, souple=False):
         return "le créateur peut encore créer des tokens"
     if audit.get("freezeAuthorityDisabled") is not True:
         return "le créateur peut geler la revente"
-    if createur > CREATEUR_MAX:
-        return f"le créateur détient encore {createur:.0f} % des tokens"
     if souple:
         return ""
+    if createur > CREATEUR_MAX:
+        return f"le créateur détient encore {createur:.0f} % des tokens"
     if gros is None:
         return "répartition des tokens inconnue"
     if gros > CONCENTRATION_MAX:

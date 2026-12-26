@@ -80,7 +80,7 @@ def test_refus_token():
         assert c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}, 60), k
         # Les traders étudiés sur des coins tout neufs : seule la répartition des tokens est acceptée.
         assert bool(c.refus_token({**BON, "audit": {**BON["audit"], k: valeur}}, 60, souple=True)) == (
-            k != "topHoldersPercentage"), k
+            k not in ("topHoldersPercentage", "devBalancePercentage")), k
     # Un coin qui vient de naître contient l'équivalent de 30 SOL : trop peu, quel que soit le prix du SOL.
     assert c.refus_token({**BON, "liquidity": 3000}, 60) == "" and c.refus_token({**BON, "liquidity": 2000}, 45) == ""
     assert c.refus_token({**BON, "liquidity": 3000}, 100) == "liquidité trop faible (3 000 $)"

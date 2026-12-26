@@ -2,15 +2,16 @@
 # et il faut attendre qu'il ait fait de nouveaux trades.
 # Vus sur au moins trois coins, au moment où Dgv3, AKzv, xGCX ou 6K9g les achetaient. « souple » : comme eux, il joue
 # des coins détenus par quelques wallets, et le bot doit accepter ces coins pour pouvoir le copier.
-RknQm8M9oQy3fTndYSJEizkmYaLtco7umuRUUpSphAV RknQ…phAV souple
+5MY56WkDA5UsqzjgTHh12xpb5ASQMfhivaXQu456Pb9M 5MY5…Pb9M souple
 6DMrC1UQNfLqqTcrJLaM4FDqZBeqHCtysNY6y6Kioqcf 6DMr…oqcf souple
-26Tg71vFkhWcmZiu2wy589sg88GKgRuoouZC4ysFv1A1 26Tg…v1A1 souple
-Hv8nLpu2CzrZCQAR5nFjM7SLrbc4hrSqGEAKdwhzzmht Hv8n…zmht souple
-GRfFsLqAkmKUoPuutxCr13acGtQRiWTerbvEY9bUMcfY GRfF…McfY souple
+Dj4Be9XaV5z9TsM8CaRUJgGK5sGR8Hp8Avf8rjBm1xaA Dj4B…1xaA souple
 HmgZv3TKgTkGmEDRc3LNVUKCyvUSdNWJLhbWzWHw3jEw HmgZ…3jEw souple
-DC7ALxrqA1Yvp8jWLfdKgHwhi2DfosLPcAiaMxWqUv68 DC7A…Uv68 souple
-ExCoeZxmR4U1cKCnwQvN5cx7769sfJ3TWMjehyvKZr1Y ExCo…Zr1Y souple
+26Tg71vFkhWcmZiu2wy589sg88GKgRuoouZC4ysFv1A1 26Tg…v1A1 souple
 4j1PwGvCSuB55CU6tmRXMLwJkmjJVUY7aKcWVQhdPEiV 4j1P…PEiV souple
+GRfFsLqAkmKUoPuutxCr13acGtQRiWTerbvEY9bUMcfY GRfF…McfY souple
+Hv8nLpu2CzrZCQAR5nFjM7SLrbc4hrSqGEAKdwhzzmht Hv8n…zmht souple
+ExCoeZxmR4U1cKCnwQvN5cx7769sfJ3TWMjehyvKZr1Y ExCo…Zr1Y souple
+DC7ALxrqA1Yvp8jWLfdKgHwhi2DfosLPcAiaMxWqUv68 DC7A…Uv68 souple
 ESMA99Hy9agYryCUjqpni8ENxNDszCxApb5cwd48S8fq ESMA…S8fq souple
 9UunjnUtdZzkiw2JbfPR5zrrFTyRgK3sq9YYhoxMuWFb 9Uun…uWFb souple
 # Les autres :
