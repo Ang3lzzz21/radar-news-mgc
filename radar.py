@@ -366,13 +366,15 @@ def probleme_secrets():
     return ""
 
 
-def envoyer(texte):
+def envoyer(texte, silence=False):
+    """`silence` : le message arrive sans son ni vibration."""
     token, chat = secrets_telegram()
     data = urllib.parse.urlencode({
         "chat_id": chat,
         "text": texte,
         "parse_mode": "HTML",
         "disable_web_page_preview": "true",
+        "disable_notification": "true" if silence else "false",
     }).encode()
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
     for _ in range(3):

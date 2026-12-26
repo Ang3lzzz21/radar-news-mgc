@@ -218,12 +218,13 @@ def demarrer(banque, monkeypatch):
     monkeypatch.setattr(c, "SUR_SERVEUR", True)
     monkeypatch.setattr(c, "CLE", banque.dossier / "etat" / "wallet.pem")
     b = c.Copieur(c.Portefeuille(banque.dossier / "etat" / "copieur.json"))
-    b.messages, b.traders, b.t = [], {W}, b.telecommande
+    b.messages, b.traders, b.t, b.sonneries = [], {W}, b.telecommande, 0
     if c.CLE.exists():
         b.wallet = a.Wallet(c.CLE)
 
-    async def dire(texte):
+    async def dire(texte, silence=False):
         b.messages.append(texte)
+        b.sonneries += not silence
         return True
     b.dire = dire
     return b
@@ -362,6 +363,7 @@ def test_du_depot_au_retrait(banque, monkeypatch):
 
     assert "C'est parti" in ecrire(b, "oui !")[0] and "Toto" in b.messages[0] and reel["etat"] == "actif"
     b.messages.clear()
+    b.sonneries = 0
     jouer(b, banque, tx(**ACHAT))
     p = b.p.positions[M]
     assert "Achat en vrai de XYZ" in b.messages[0] and p["reel"] and juste(b, banque)
@@ -369,6 +371,7 @@ def test_du_depot_au_retrait(banque, monkeypatch):
     banque.prix[M] = 2000.0
     jouer(b, banque, tx(1, 10**6, 5 * 10**5))
     assert "Vente en vrai" in b.messages[1] and "(en partie)" in b.messages[1] and juste(b, banque)
+    assert b.sonneries == 2                             # le vrai argent, lui, fait sonner le téléphone
     jouer(b, banque, tx(1, 5 * 10**5, 0))
     assert not b.p.positions and juste(b, banque) and reel["traders"][W]["gagnantes"] == 1
     assert reel["traders"][W]["parts"] == pytest.approx(1.0, abs=.02) and b.p.e["traders"][W]["copies"] == 1

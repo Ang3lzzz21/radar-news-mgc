@@ -172,7 +172,7 @@ Les vraiment bons sont très rares : il peut se passer des semaines entre deux t
 - **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si c'est son premier achat de ce coin (en racheter rapporte moins), s'il garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 2 500 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible, et pas « monté trop vite »).
 - **Coin monté trop vite** : il a quitté sa plateforme de lancement pour le grand marché dans son premier quart d'heure, et on l'achèterait pendant ce quart d'heure. Le bot le refuse, même si le trader l'achète : sur 3 490 copies relues, ceux-là perdent deux fois plus que les autres (-30 % contre -15 %), et deux sur cinq n'ont jamais été revendus.
 - **Vente** : quand il vend, et dans la même proportion. Dès qu'une copie vaut trois fois sa mise, le bot vend tout sans l'attendre : sur 3 521 copies arrivées là, attendre le trader rapportait un tiers de moins en moyenne. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
-- **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose.
+- **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose. Les achats et les ventes fictifs arrivent sans son : le téléphone ne sonne que pour ce qui compte.
 
 ### Vrai argent
 

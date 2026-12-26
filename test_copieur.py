@@ -190,10 +190,11 @@ def bot(tmp_path, monkeypatch):
             raise c.SansRoute("x")
         return int(q / b.prix) if entree == c.SOL else int(q * b.prix)
 
-    async def dire(t):
+    async def dire(t, silence=False):
         b.messages.append(t)
+        b.sonneries += not silence
         return b.telegram_marche
-    b.telegram_marche = True
+    b.telegram_marche, b.sonneries = True, 0
     monkeypatch.setattr(c, "coter", coter)
     monkeypatch.setattr(c, "infos_token", lambda m: BON)
     monkeypatch.setattr(c, "solde_token", lambda w, m: b.solde_trader)
@@ -224,7 +225,7 @@ def test_achat_puis_ventes(bot, monkeypatch):
     assert "+1% par rapport au sien" in bot.messages[0] and "Comme &lt;Toto&gt;, qui a mis 1.00 SOL" in bot.messages[0]
     bot.prix = 2000.0
     jouer(bot, monkeypatch, tx(1, 500, 250), tx(1, 250, 0))
-    assert not bot.p.positions
+    assert not bot.p.positions and len(bot.messages) == 3 and not bot.sonneries  # rien de vrai : le téléphone se tait
     assert bot.p.e["solde"] > 10.08
     s = bot.p.e["traders"][W]
     assert s["gagnantes"] == 1 and s["carres"] == pytest.approx(s["parts"] ** 2) and s["parts"] == pytest.approx(.93, abs=.01)
@@ -811,7 +812,7 @@ def test_bilan_du_jour(bot, monkeypatch):
 def test_dire(tmp_path, monkeypatch, capsys):
     """Le bot doit savoir si son message est arrivé, sans jamais écrire le token dans le journal."""
     envoyes, b = [], c.Copieur(c.Portefeuille(tmp_path / "etat" / "copieur.json"))
-    monkeypatch.setattr(c.radar, "envoyer", envoyes.append)
+    monkeypatch.setattr(c.radar, "envoyer", lambda texte, silence: envoyes.append((texte, silence)))
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
     monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
     assert asyncio.run(b.dire("un")) is True and not envoyes  # sans Telegram : journal seulement
@@ -819,9 +820,10 @@ def test_dire(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "5550001")
     assert asyncio.run(b.dire("deux")) is False and not envoyes
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456789:" + "A" * 35)
-    assert asyncio.run(b.dire("<b>trois</b>")) is True and envoyes == ["<b>trois</b>"]
+    assert asyncio.run(b.dire("<b>trois</b>")) is True and envoyes == [("<b>trois</b>", False)]
+    assert asyncio.run(b.dire("fictif", silence=True)) is True and envoyes[1:] == [("fictif", True)]
 
-    def refuse(texte):
+    def refuse(texte, silence):
         raise c.radar.ErreurTelegram("Telegram ne reconnaît pas ce token (code 401).")
     monkeypatch.setattr(c.radar, "envoyer", refuse)
     assert asyncio.run(b.dire("quatre")) is False

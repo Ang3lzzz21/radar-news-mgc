@@ -656,8 +656,9 @@ class Copieur:
         if not t.cancelled() and t.exception():
             print(f"Erreur : {t.exception()!r}", flush=True)
 
-    async def dire(self, texte):
-        """Écrit dans le journal et sur Telegram. Faux si Telegram est réglé mais n'a rien reçu."""
+    async def dire(self, texte, silence=False):
+        """Écrit dans le journal et sur Telegram, sans faire sonner le téléphone si `silence`. Faux si Telegram est réglé
+        mais n'a rien reçu."""
         print(sans_balises(texte), flush=True)
         if not (os.environ.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_CHAT_ID")):
             return True  # Telegram est facultatif sur un ordinateur
@@ -665,7 +666,7 @@ class Copieur:
             if radar.probleme_secrets():
                 raise radar.ErreurTelegram(radar.probleme_secrets())
             async with self.courrier:
-                await asyncio.to_thread(radar.envoyer, texte)
+                await asyncio.to_thread(radar.envoyer, texte, silence)
             return True
         except (radar.ErreurTelegram, OSError) as e:
             print(f"Telegram : {e}", flush=True)
@@ -885,7 +886,7 @@ class Copieur:
             f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
             f"il y a {duree(time.time() - heure)}\n"
             f"Prix : {hausse:+.0%} par rapport au sien. "
-            f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>"))
+            f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>", silence=not reel))
         return True
 
     async def _achat_rate(self, mint, symbole):
@@ -1087,7 +1088,7 @@ class Copieur:
         self.lancer(self.dire(
             f"{'✅' if gain > 0 else '🔴'} <b>Vente {'en vrai' if p.get('reel') else 'fictive'} de "
             f"{radar.esc(symbole)}</b>{'' if tout else ' (en partie)'} : {gain:+.4f} SOL\n"
-            f"Raison : {raison}. Disponible : {libre:.3f} SOL"))
+            f"Raison : {raison}. Disponible : {libre:.3f} SOL", silence=not p["reel"]))
 
     async def _trader_parti(self, mint):
         """Dernier filet si une vente a été manquée : le trader a-t-il encore le token ?"""
@@ -1218,7 +1219,7 @@ class Copieur:
             if annonce[0] != (avant or [None])[0] or not self.traders:
                 await self.dire(self.annonce_traders())
             elif annonce[1] != suivis:
-                await self.dire(self.annonce_changement(suivis))
+                await self.dire(self.annonce_changement(suivis), silence=True)
             for w in prouves:
                 if w in e["traders"] and w not in deja:
                     await self.dire(self.annonce_reussite(w))
