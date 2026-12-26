@@ -125,10 +125,15 @@ Ce que le copieur aurait fait depuis février 2026, avec les vrais prix, les vra
 | | |
 |---|---|
 | Coins achetés par miloshquant | 75 |
-| Coins que le copieur aurait achetés | 41 |
+| Déjà en vente quand le copieur arrive | 20 |
+| Prix déjà trop haut | 10 |
+| Prix introuvables | 4 |
+| **Copies** | **41** |
 | Gain moyen par copie | **+40 %** (entre +10 % et +74 % : 41 copies, c'est peu) |
 | Copies gagnantes | 61 % |
 | Avec 0,1 SOL par achat | +1,66 SOL en dix mois |
+
+Ses deux plus gros coups (FTR et Lobstar) font partie des prix introuvables : ils ne sont pas dans ces chiffres.
 
 - **Pourquoi lui** : il garde ses coins environ 12 heures, et le prix ne bouge presque pas juste après ses achats. Les traders connus sont suivis par des robots : quand on arrive, le prix a déjà bondi. Copier 26 d'entre eux avec 4 secondes de retard aurait fait **perdre 10 % par trade**, alors qu'eux gagnaient 31 %.
 - **Ce n'est pas une preuve.** Il a été repéré parce qu'il vient de bien réussir : la suite sera sans doute moins bonne. Sur ses trades de plus de 90 jours, la copie aurait donné +21 % au lieu de +40 %. Le gain vient de quelques gros coups, et près de quatre copies sur dix perdent. Le copieur sert à vérifier sur ses **nouveaux** trades, sans risquer d'argent.
