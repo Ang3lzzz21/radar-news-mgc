@@ -418,6 +418,23 @@ def test_jamais_deux_fois(bot, monkeypatch):
     assert bot.p.positions[F]["quantite"] == pytest.approx(depart / 2, abs=1)
 
 
+def test_entourage(bot, monkeypatch):
+    """Chaque achat d'un trader suivi, copié ou non, sert à la recherche : qui d'autre achète ce coin ?"""
+    notes = []
+    bot.chercheur = types.SimpleNamespace(noter_achat=lambda *a: notes.append(a))
+    jouer(bot, monkeypatch, tx(**ACHAT), tx(1, 500, 250), tx(1, 0, 0))
+    assert [n[:2] + n[3:] for n in notes] == [(W, M, False)] and bot.p.positions
+    bot.prix = None                                     # achat ignoré : le coin compte quand même
+    bot.p.e["trouves"] = [{"wallet": X, "nom": "x", "resultat": "+9%", "depuis": 0, "souple": True}, {"wallet": "Y"}]
+    assert bot.p.souple(X) and not bot.p.souple(W) and not bot.p.souple("Y")
+    bot.p.e["selection"]["traders"][0]["souple"] = True
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    assert len(notes) == 2 and notes[1][3] is True
+    bot.traders = set()                                 # on tient encore son coin, mais on ne le suit plus
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    assert len(notes) == 2
+
+
 class Chaine:
     """Fausse blockchain : les transactions d'un wallet, une par minute depuis 80 minutes."""
     def __init__(self, monkeypatch):
@@ -668,6 +685,29 @@ def test_bouges(bot, monkeypatch):
     assert bouges() == {W: 1, "autre": 1}
     chaine.ajouter("B", tx(**ACHAT))
     assert bouges() == {W: 2, "autre": 2} and asyncio.run(bot.bouges([])) == {}
+
+    # Une heure après, Solana ne retrouve plus leurs comptes en dollars : la veille continue avec ceux qu'elle connaît.
+    demandes, panne = [], True
+
+    def comptes_dollars(wallet):
+        demandes.append(wallet)
+        if panne:
+            raise c.ErreurApi("code 503")
+        return ["dollars"]
+    monkeypatch.setattr(c, "comptes_dollars", comptes_dollars)
+
+    async def une_heure_apres():
+        bot.comptes = {w: (heure - 3601, liste) for w, (heure, liste) in bot.comptes.items()}
+        await bot.bouges([W, "autre", "neuf"])
+        await bot.relecture
+    asyncio.run(une_heure_apres())
+    assert sorted(demandes) == sorted([W, "autre", "neuf"]) and bot.comptes["neuf"][1] == []
+    chaine.ajouter("C", tx(**ACHAT))
+    assert W in bouges() and bot.comptes[W][1] == ["dollars"] and len(demandes) == 3
+    assert 3200 < time.time() - bot.comptes[W][0] < 3400  # on redemandera dans cinq minutes, pas tout de suite
+    panne = False
+    asyncio.run(une_heure_apres())
+    assert len(demandes) == 6 and bot.comptes["neuf"][1] == ["dollars"]
 
 
 def test_choisir_traders(bot, monkeypatch):

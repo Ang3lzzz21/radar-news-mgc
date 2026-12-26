@@ -25,6 +25,7 @@ class Chaine:
         self.virements = 0                              # mouvements de dollars qui ne sont pas des trades
         self.ailleurs = 0                               # un coin sur tant est revendu dans une autre application, en SOL
         self.vite, self.achats = 0, {}                  # un coin sur tant est monté trop vite ; heure de chaque achat
+        self.voisins = {}                               # {coin: (trades avant l'achat d'un trader suivi, trades après)}
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -114,6 +115,14 @@ class Chaine:
         assert methode == "getSignaturesForAddress"
         if sujet == h.PAYEUR:
             return self.fomo
+        if sujet[7:] in self.voisins:                   # le plus récent d'abord, comme Solana
+            avant, apres = self.voisins[sujet[7:]]
+            if "until" not in options:
+                assert options == {"before": "lui " + sujet[7:], "limit": 2 * h.VOISINS}
+                return avant[::-1]
+            borne = int(options["before"].split()[1]) - self.txs[options["until"]]["slot"]
+            assert options["until"] == "lui " + sujet[7:] and borne < h.RECUL / h.BLOC
+            return [s for s in apres if s.get("bloc", 0) < borne][::-1][:options["limit"]]
         if sujet.startswith("coffre"):
             fin = options["until"]
             assert int(options["before"].split()[1]) - self.txs[fin]["slot"] in (23, 24)  # cinq secondes après lui
@@ -400,6 +409,62 @@ def test_deja_lus(chaine, x):
     for texte in "", f"{c.jour(-h.REVOIR_J)}\n{'P' * 8}\n":  # fichier vide, ou études trop anciennes
         h.DEJA_LUS.write_text(texte)
         assert h.Chercheur(x.fichier).lus == set()
+
+
+def test_compagnons(chaine, x, capsys):
+    """Une étude sur deux va à ceux qui achètent souvent les mêmes coins que nos traders, au même moment."""
+    lui, vendeur, robot, loin = "L" * 44, "V" * 44, "R" * 44, "O" * 44
+    h.CANDIDATS.write_text(f"{NUL} titi\n")
+
+    def trade(mint, wallet, k, dollars=50, err=None):
+        s = f"{wallet[0]}{k} {mint}"
+        chaine.txs[s] = chaine.tx(s, wallet, mint, time.time(), 1000 + k, dollars, 5 * 10**7 * (1 if dollars > 0 else -1), 1e-6)
+        return {"signature": s, "err": err}
+
+    def coin(n, souple=True):
+        """Un trader suivi achète ce coin : BON l'achète aussi, un robot de même, un autre bien trop tôt."""
+        mint = f"C{n:03}" + "y" * 40
+        chaine.txs["lui " + mint] = chaine.tx("lui " + mint, lui, mint, time.time(), 1000, 100, 10**8, 1e-6)
+        chaine.voisins[mint] = (
+            [trade(mint, loin, -90)] + [trade(mint, vendeur, -k, -50) for k in range(h.VOISINS, 1, -1)]
+            + [trade(mint, robot, -1), trade(mint, "E" * 44, 0, err="raté")],
+            [trade(mint, lui, 1), trade(mint, BON, 2), {"signature": "introuvable", "err": None}])
+        x.noter_achat(lui, mint, "lui " + mint, souple)
+        return mint
+
+    chaine.fois, premier = [.9], coin(1)
+    x.noter_achat(lui, premier, "autre achat", True)    # une seule fois par coin
+    assert x.tour() is None and list(x.e["vus"]) == [NUL[:12]] and len(x.e["achats"]) == 1  # pas tout de suite
+    chaine.avance += h.RECUL
+    assert x.tour() is None and x.e["achats"] == [] and x.e["autour"] == {premier: [True, [BON, robot]]}
+    x.noter_achat(lui, premier, "lui " + premier, True)
+    assert x.e["achats"] == [] and len(x.e["vus"]) == 1
+
+    chaine.txs.pop("lui " + coin(2))                    # illisible : tant pis pour ce coin
+    coin(3, souple=False)
+    chaine.avance += h.RECUL + 1
+    assert x.tour() is None and "non lus" in capsys.readouterr().out and x.tour() is None and x.e["achats"] == []
+    chaine.fomo = [{"signature": "f", "err": None}]
+    assert len(x.e["autour"]) == 2 and x.suivant() is None  # deux coins en commun ne suffisent pas
+    coin(4)
+    chaine.avance += h.RECUL + 1
+    assert x.tour() is None and x.e["etudies"] == 1 and x.suivant() is None  # une étude sur deux : pas cette fois
+    x.e["etudies"] = 2
+    assert x.suivant()[0] in (BON, robot)
+    x.sauver()
+    x = h.Chercheur(x.fichier, suivis=lambda: {robot})  # après un redémarrage ; celui-ci est déjà suivi
+    assert len(x.e["autour"]) == 3 and x.suivant() == (BON, c.court(BON))
+    chaine.fois = [2.0]
+    assert (fiche := x.tour())["wallet"] == BON and fiche["souple"]  # deux coins sur trois avec un trader « souple »
+    x.e["vus"].clear()
+    assert x.suivant() == (NUL, "titi") and x.tour()["souple"] is False and x.suivant()[0] == BON
+
+    x.e["autour"] = {str(i): [True, []] for i in range(h.COINS_VUS)}
+    fou = coin(5)                                       # la foule arrive une minute après : on s'arrête avant elle
+    chaine.voisins[fou][1].extend({"signature": f"foule {k}", "err": None, "bloc": 300} for k in range(1200))
+    chaine.avance += h.RECUL + 1
+    x.tour()
+    assert len(x.e["autour"]) == h.COINS_VUS and "0" not in x.e["autour"] and BON in x.e["autour"][fou][1]
 
 
 def test_prometteur(chaine, x, capsys):

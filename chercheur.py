@@ -1,9 +1,11 @@
 """Cherche de nouveaux traders, jour et nuit et sans rien payer, dans les trades de l'application fomo :
 ils sont tous publics, inscrits sur la blockchain Solana.
 
-1. Prend un trader : d'abord ceux de listes/candidats.txt, puis des wallets tirés au hasard parmi ceux
-   qui viennent de faire un trade assez gros dans fomo, avec une certaine somme sur leur compte. Ceux de
-   listes/deja_lus.txt ont déjà été étudiés ailleurs, sans succès : inutile d'y revenir trop tôt.
+1. Prend un trader. Une fois sur deux, s'il y en a, un wallet qui achète souvent les mêmes coins que les
+   traders suivis, au même moment. Sinon, d'abord ceux de listes/candidats.txt, puis des wallets tirés au
+   hasard parmi ceux qui viennent de faire un trade assez gros dans fomo, avec une certaine somme sur leur
+   compte. Ceux de listes/deja_lus.txt ont déjà été étudiés ailleurs, sans succès : inutile d'y revenir
+   trop tôt.
 2. Relit ses trades, du plus récent au plus ancien : aurait-on gagné à le copier ? La plupart sont
    écartés après quelques coins, dès que leurs chances de réussir deviennent trop faibles.
 3. Pour les meilleurs, relève le vrai prix des coins au moment où notre copie serait arrivée.
@@ -15,6 +17,7 @@ import math
 import random
 import statistics
 import time
+from collections import Counter
 from pathlib import Path
 
 import copieur as c
@@ -46,6 +49,11 @@ BLOC = 0.216             # durée d'un bloc, en secondes
 # coin part sur le grand marché.
 FICTIFS, DEPART = 73 * 10**12, 206_900_000 * 10**6
 REVOIR_J = 45            # jours avant de réexaminer un trader
+# Sur dix traders retenus, trois ont été trouvés ainsi : ils achetaient les mêmes coins qu'un autre, au même moment.
+VOISINS = 30             # trades relus juste avant, puis juste après, l'achat d'un trader suivi
+RECUL = 400              # secondes après cet achat : le temps que les autres aient acheté
+COMPAGNON = 3            # coins en commun à partir desquels un wallet mérite d'être étudié
+COINS_VUS = 200          # derniers coins dont on retient les acheteurs
 ESPOIR_J, ESPOIR = 10, 0.002  # ou moins, si ses chances d'être bon dépassent déjà nettement celles d'un inconnu
 
 
@@ -121,8 +129,8 @@ def prix_marche(tx, mint, compte):
 
 
 class Chercheur:
-    def __init__(self, fichier, attente=5, occupe=lambda: False):
-        self.fichier, self.attente, self.occupe = fichier, attente, occupe
+    def __init__(self, fichier, attente=5, occupe=lambda: False, suivis=lambda: ()):
+        self.fichier, self.attente, self.occupe, self.suivis = fichier, attente, occupe, suivis
         self.lectures = {}  # {méthode: heure de la dernière lecture}
         self.echecs = {}    # {wallet: études interrompues par une panne}
         self.sol = (0, 0)   # (heure, dollars pour un SOL)
@@ -134,6 +142,8 @@ class Chercheur:
         except (FileNotFoundError, ValueError):
             self.e = {"vus": {}, "file": [], "etudies": 0}
         self.e.setdefault("espoirs", {})  # {wallet: [jour où le revoir, pseudo]}
+        self.e.setdefault("achats", [])   # [heure, trader, coin, signature, souple] : achats à regarder de plus près
+        self.e.setdefault("autour", {})   # {coin: [souple, wallets qui l'ont acheté en même temps qu'un trader suivi]}
         date, *lus = (DEJA_LUS.read_text(encoding="utf-8") if DEJA_LUS.exists() else "").split() or [""]
         self.lus = set(lus) if date > c.jour(-REVOIR_J) else set()
 
@@ -183,6 +193,12 @@ class Chercheur:
         for wallet, (jour, nom) in self.e["espoirs"].items():
             if jour <= time.time() / 86400:
                 return wallet, nom
+        # Une étude sur deux seulement : un même opérateur a parfois des dizaines de wallets, qui achètent tous ensemble.
+        if self.e["etudies"] % 2 == 0:
+            souvent = Counter(w for _, wallets in self.e["autour"].values() for w in wallets)
+            for wallet, coins in souvent.most_common():
+                if coins >= COMPAGNON and not self.deja_vu(wallet) and wallet not in self.suivis():
+                    return wallet, c.court(wallet)
         for wallet, nom in self.candidats():
             if not self.deja_vu(wallet):
                 return wallet, nom
@@ -211,6 +227,32 @@ class Chercheur:
             if t and fortune >= FORTUNE_MIN and t["dollars"] >= MISE_MIN:
                 self.e["file"].append(wallet)
         self.sauver()
+
+    def noter_achat(self, wallet, mint, signature, souple):
+        """Un trader suivi vient d'acheter ce coin : on regardera bientôt qui d'autre l'achète."""
+        if mint not in self.e["autour"] and all(a[2] != mint for a in self.e["achats"]):
+            self.e["achats"].append([time.time(), wallet, mint, signature, souple])
+
+    def regarder_autour(self, wallet, mint, signature, souple):
+        """Retient qui a acheté ce coin juste avant et juste après lui. Ceux qui reviennent d'un coin à l'autre ont
+        bien plus de chances d'être bons qu'un inconnu : souvent, ils ont les mêmes informations."""
+        tx = self.transaction(signature)
+        marche = coffre(tx, mint, wallet)
+        avant = self.lire("getSignaturesForAddress", marche, {"before": signature, "limit": 2 * VOISINS})
+        for secondes in 0.8 * RECUL, 60, 15:  # plus près de lui si le coin s'échange à toute allure
+            borne = self.borne(tx["slot"] + round(secondes / BLOC))
+            apres = self.lire("getSignaturesForAddress", marche, {"before": borne, "until": signature, "limit": 1000})
+            if len(apres) < 1000:
+                break
+        acheteurs = set()
+        for liste in avant, apres[::-1]:
+            for s in [s for s in liste if not s["err"]][:VOISINS]:
+                tx = self.transaction(s["signature"])
+                acheteurs |= {k["pubkey"] for k in (tx["transaction"]["message"]["accountKeys"] if tx else ())
+                              if k["signer"] and solde(tx, k["pubkey"], mint, "postTokenBalances")
+                              > solde(tx, k["pubkey"], mint, "preTokenBalances")}
+        self.e["autour"][mint] = [souple, sorted(acheteurs - {wallet})]
+        self.e["autour"] = dict(list(self.e["autour"].items())[-COINS_VUS:])
 
     # ------------------------------------------------------------ aurait-on gagné à le copier ?
 
@@ -395,24 +437,28 @@ class Chercheur:
             self.releves[repere["signature"]] = self.relever(mint, repere)
         return self.releves[repere["signature"]]
 
-    def relever(self, mint, repere):
-        monnaie, paye, prix, fictifs = repere["prix"]
-        # La première transaction d'un bloc un peu plus tardif sert de borne dans l'historique du marché.
-        arrivee = repere["bloc"] + round(self.attente / BLOC)
-        for bloc in range(arrivee, arrivee + 5):
+    def borne(self, debut):
+        """La première transaction de ce bloc, ou d'un des suivants s'il a été sauté : un point de repère dans le
+        temps pour lire l'historique d'un marché."""
+        for numero in range(debut, debut + 5):
             try:
-                borne = self.lire("getBlock", bloc, {"transactionDetails": "signatures", "rewards": False,
-                                                     "commitment": "confirmed", "maxSupportedTransactionVersion": 1})
+                bloc = self.lire("getBlock", numero, {"transactionDetails": "signatures", "rewards": False,
+                                                      "commitment": "confirmed", "maxSupportedTransactionVersion": 1})
             except c.ErreurApi as e:
                 if "skipped" not in str(e):
                     raise
                 continue
-            if borne and borne.get("signatures"):
-                break
-        else:
+            if bloc and bloc.get("signatures"):
+                return bloc["signatures"][0]
+        return None
+
+    def relever(self, mint, repere):
+        monnaie, paye, prix, fictifs = repere["prix"]
+        borne = self.borne(repere["bloc"] + round(self.attente / BLOC))
+        if not borne:
             return None
         suite = self.lire("getSignaturesForAddress", repere["marche"], {
-            "before": borne["signatures"][0], "until": repere["signature"], "limit": 1000})
+            "before": borne, "until": repere["signature"], "limit": 1000})
         for s in suite[:4]:
             tx = self.transaction(s["signature"])
             apres = tx and prix_marche(tx, mint, repere["marche"])
@@ -431,6 +477,14 @@ class Chercheur:
 
     def tour(self):
         """Étudie un trader de plus. Renvoie sa fiche s'il mérite d'être essayé, sinon None."""
+        if self.e["achats"] and time.time() - self.e["achats"][0][0] > RECUL:
+            _, *achat = self.e["achats"].pop(0)
+            try:
+                self.regarder_autour(*achat)
+            except Exception as e:  # tant pis pour ce coin : il y en aura d'autres
+                print(f"Acheteurs de {achat[1]} non lus : {e!r}", flush=True)
+            self.sauver()
+            return None
         choix = self.suivant()
         if not choix:
             return None
@@ -454,7 +508,11 @@ class Chercheur:
         self.sauver()
         print(f"{'✅' if bon else '❌'} {nom} : {resultat}"
               + (f". Prometteur, à revoir dans {ESPOIR_J} jours" if espoir else ""), flush=True)
-        return {"wallet": wallet, "nom": nom, "resultat": resultat, "depuis": time.time()} if bon else None
+        if not bon:
+            return None
+        communs = [souple for souple, wallets in self.e["autour"].values() if wallet in wallets]
+        return {"wallet": wallet, "nom": nom, "resultat": resultat, "depuis": time.time(),
+                "souple": sum(communs) > len(communs) / 2}
 
 
 def erreur_type(gains):

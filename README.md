@@ -150,7 +150,7 @@ Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coi
 
 Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai quand, après au moins 10 copies fictives, il gagne et a au moins deux chances sur trois d'être vraiment bon.
 
-Attention à Dgv3…tJKT, AKzv…jgjZ, xGCX…Xmkg et 6K9g…EUDu : ils achètent souvent les mêmes coins, dont quelques wallets détiennent la moitié au départ, et qui finissent presque tous à zéro. Pour eux seuls, le copieur accepte cette concentration.
+Attention à Dgv3…tJKT, AKzv…jgjZ, xGCX…Xmkg et 6K9g…EUDu : ils achètent souvent les mêmes coins, dont quelques wallets détiennent la moitié au départ, et qui finissent presque tous à zéro. Pour eux, et pour les wallets trouvés autour d'eux, le copieur accepte cette concentration.
 
 Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, le bot en fait deux copies fictives, et chacune est vendue quand le sien vend. Avec du vrai argent, il n'achète jamais deux fois le même coin en même temps.
 
@@ -164,7 +164,9 @@ Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, 
 
 Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : tous les trades de fomo sont publics, inscrits sur la blockchain Solana.
 
-1. Il étudie un trader après l'autre : d'abord ceux de `listes/candidats.txt`, les plus prometteurs, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte. Il saute ceux qui ont déjà été étudiés sans succès (`listes/deja_lus.txt`).
+1. Il étudie un trader après l'autre :
+   - une fois sur deux, un wallet qui achète souvent les mêmes coins que les traders suivis, au même moment : à chaque achat d'un trader suivi, il relève qui a acheté ce coin juste avant et juste après lui, et retient les wallets vus sur trois coins. Trois des dix traders du tableau ont été trouvés ainsi ;
+   - sinon, d'abord ceux de `listes/candidats.txt`, les plus prometteurs, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte. Il saute ceux qui ont déjà été étudiés sans succès (`listes/deja_lus.txt`).
 2. Il refait les copies de ses anciens coins, et s'arrête dès que ses chances d'être vraiment bon deviennent trop faibles : une dizaine de coins suffit presque toujours. Pour les autres, il relève les vrais prix cinq secondes après leurs derniers trades, et garde ceux qui ont au moins 1 % de chances. C'est peu, mais vingt fois plus qu'un inconnu. S'il en manque un peu, il revoit le trader dix jours plus tard.
 3. Il l'essaie ensuite **en argent fictif**. Dix traders sont suivis au plus : ceux qui ont le plus de chances d'être vraiment bons. Un trader qui réussit son essai peut être copié avec du vrai argent : c'est bon signe, pas une garantie. Il laisse sa place si un autre a nettement plus de chances que lui, si les siennes ont presque disparu après 15 copies, ou s'il ne trade plus depuis deux semaines.
 

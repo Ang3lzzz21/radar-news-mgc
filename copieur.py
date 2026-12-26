@@ -563,7 +563,8 @@ class Portefeuille:
         return copies >= COPIES_REEL and somme > 0 and self.chances(wallet) >= CHANCE_REEL * (0.7 if deja else 1)
 
     def souple(self, wallet):
-        return any(t["wallet"] == wallet and t.get("souple") for t in self.e["selection"]["traders"])
+        return any(t["wallet"] == wallet and t.get("souple")
+                   for t in self.e["selection"]["traders"] + self.e["trouves"])
 
     def fiches(self):
         """Les traders conseillés, puis ceux que le bot essaie."""
@@ -639,6 +640,7 @@ class Copieur:
         self.traders = set()
         self.vues = OrderedDict()  # {(wallet, signature): tâche en cours, puis son résultat}
         self.comptes = {}   # {wallet: (heure, ses comptes en dollars)}
+        self.relecture = None  # recherche de ces comptes, en cours
         self.soldes = {}    # {wallet: (bloc, ce qu'on y a vu à ce moment-là)}
         self.bloc = 0, 0    # (heure, bloc) de la dernière réponse prise en compte
         self.verrous = {}
@@ -732,6 +734,8 @@ class Copieur:
                 await self.copier_vente(wallet, ordre)
             elif not await self.copier_achat(wallet, ordre, tx.get("blockTime") or 0, bloc < dernier):
                 return ""
+            elif self.chercheur and wallet in self.traders:
+                self.chercheur.noter_achat(wallet, ordre["mint"], signature, self.p.souple(wallet))
             repere = self.repere(wallet)
             repere.update(bloc=max(bloc, dernier), faits=[*repere.get("faits", []), signature][-100:])
             self.p.sauver()
@@ -1316,12 +1320,21 @@ class Copieur:
         await asyncio.gather(*self.taches)  # messages en cours d'envoi
         self.p.sauver()
 
+    async def relire_comptes(self, wallets):
+        """Cherche leurs comptes en dollars. Pendant une panne, ceux qu'on connaît suffisent : on redemandera."""
+        for w in wallets:
+            try:
+                self.comptes[w] = time.time(), await asyncio.to_thread(comptes_dollars, w)
+            except ErreurApi:
+                self.comptes[w] = time.time() - 3300, self.comptes.get(w, (0, []))[1]
+
     async def bouges(self, wallets):
         """{wallet: dernier bloc où il n'avait pas bougé}, pour ceux dont les SOL ou les dollars viennent de changer.
         Une seule question pour tous, et Solana y répond toujours vite."""
-        for w in wallets:
-            if time.time() - self.comptes.get(w, (0,))[0] > 3600:
-                self.comptes[w] = time.time(), await asyncio.to_thread(comptes_dollars, w)
+        await self.relire_comptes([w for w in wallets if w not in self.comptes])
+        vieux = [w for w in wallets if time.time() - self.comptes[w][0] > 3600]
+        if vieux and (not self.relecture or self.relecture.done()):  # sans arrêter la veille pendant ce temps
+            self.relecture = self.lancer(self.relire_comptes(vieux))
         questions = [(w, compte) for w in wallets for compte in (w, *self.comptes[w][1])]
         soldes = {}
         for i in range(0, len(questions), 100):
@@ -1385,8 +1398,9 @@ class Copieur:
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(40))
         if CLE.exists():
             self.wallet = await asyncio.to_thread(argent.Wallet, CLE)
-        self.chercheur = chercheur.Chercheur(ETAT.with_name("recherche.json"),
-                                             occupe=lambda: self.ordres or time.time() < self.priorite)
+        self.chercheur = chercheur.Chercheur(
+            ETAT.with_name("recherche.json"), occupe=lambda: self.ordres or time.time() < self.priorite,
+            suivis=lambda: self.traders | {t["wallet"] for t in self.p.e["selection"]["traders"] + self.p.e["trouves"]})
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (
             self.boucle_traders, self.boucle_veille, self.boucle_positions, self.telecommande.ecouter,
