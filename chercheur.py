@@ -228,6 +228,7 @@ class Chercheur:
 
     def etudier(self, wallet):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement)."""
+        self.offres.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
         toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
         signatures = [s for s in toutes if not s["err"]]
         if len(signatures) < SIGNATURES_MIN:
