@@ -234,12 +234,25 @@ def test_petites_mises(chaine, x):
 
 def test_coins_non_vendus(chaine, x):
     """Au prix du jour s'ils sont vendables, pour rien sinon ; trop récents, ils ne comptent pas."""
-    chaine.invendus, chaine.actuel = 20, 3.0            # 3 $ = trois fois le prix d'achat
+    chaine.invendus, chaine.actuel, chaine.pas = 20, 3.0, .6  # 3 $ = trois fois le prix d'achat
     assert x.etudier(BON)[:2] == (True, "+135% par copie, à 12% près (40 coins)")
     chaine.liquidite = 100
     assert x.etudier(BON)[1] == "-13% par copie, à 23% près (40 coins)"
-    chaine.liquidite, chaine.invendus, chaine.age = 1e6, 0, -10
+    chaine.liquidite, chaine.invendus, chaine.age, chaine.pas = 1e6, 0, -10, 1
     assert x.etudier(BON)[1].endswith("(29 coins)")
+
+
+def test_coins_gardes_longtemps(chaine, x):
+    """Le bot revend tout au bout de 30 jours : ce que le trader gagne après ne compte pas, ce qu'il perd si."""
+    def gain(jours, *ventes, actuel=5.0):               # ventes : (jours après l'achat, part vendue, fois le prix d'achat)
+        chaine.actuel, debut = actuel, time.time() - jours * JOUR
+        ventes = [(debut + j * JOUR, part, 1e-6 * fois) for j, part, fois in ventes]
+        return round(x.gains([{"mint": "T001" + "y" * 40, "debut": debut, "prix": 1e-6, "ventes": ventes,
+                               "fin": ventes[-1][0] if ventes and ventes[-1][1] == 1 else None}])[0], 2)
+    assert gain(60, (29, 1, 5.0)) == gain(20) == 3.35
+    assert gain(60, (31, 1, 5.0)) == gain(60) == gain(20, actuel=1.0) == -.13
+    assert gain(60, (31, 1, .5)) == gain(60, actuel=.5) == gain(20, actuel=.5)
+    assert gain(60, (10, .5, 3.0), (31, 1, 5.0)) == gain(60, (10, .5, 3.0)) == gain(20, actuel=2.0)
 
 
 def test_prix_marche(chaine):

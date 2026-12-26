@@ -191,12 +191,21 @@ class Chercheur:
                            "signature": tx["transaction"]["signatures"][0]}}
 
     def gains(self, positions, **ecarts):
-        """Gain de chaque copie. Ce qu'il n'a pas vendu compte au prix du jour, ou pour rien si c'est invendable."""
+        """Gain de chaque copie. Ce qu'il n'a pas vendu compte au prix du jour, ou pour rien si c'est invendable.
+        Le bot, lui, revend tout au bout de 30 jours : ce que le trader gagne après ne compte pas."""
         ouverts = [p["mint"] for p in positions if p["fin"] is None]
         actuels = {t["id"]: (t.get("usdPrice") or 0) / 10 ** t["decimals"]
                    for fiches in c.par_paquets("/tokens/v2/search", "query", ouverts, 100) for t in fiches
                    if (t.get("liquidity") or 0) >= c.LIQUIDITE_MIN}
-        return [c.gain_copie(p, actuels.get(p["mint"], 0), **ecarts) for p in positions]
+        gains = []
+        for p in positions:
+            actuel, fin = actuels.get(p["mint"], 0), p["debut"] + c.DUREE_MAX_J * 86400
+            apres = [prix for heure, _, prix in p["ventes"] if heure > fin]
+            if apres or (p["fin"] is None and time.time() > fin):  # au mieux, on aurait revendu au prix d'achat
+                actuel = min(p["prix"], apres[0] if apres else actuel)
+                p = {**p, "ventes": [v for v in p["ventes"] if v[0] <= fin], "fin": None}
+            gains.append(c.gain_copie(p, actuel, **ecarts))
+        return gains
 
     def copiables(self, trades):
         """Ses coins, du plus ancien au plus récent, sans ceux que le bot n'aurait pas copiés : déjà trop gros à son
