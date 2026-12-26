@@ -498,6 +498,19 @@ def test_achat_refuse(b, banque, monkeypatch, capsys):
     assert "solde insuffisant" in capsys.readouterr().out and not b.p.positions
 
 
+def test_vrai_achat_malgre_les_essais(b, banque, capsys):
+    """L'essai d'un autre trader sur le même coin n'empêche pas un vrai achat, et le reste suit son cours."""
+    autre, un_autre = "A" * 44, "B" * 44
+    for w in (autre, un_autre):
+        b.p.acheter(M, "XYZ", w, 10**5)
+    jouer(b, banque, tx(**ACHAT))
+    assert sorted(b.p.positions) == [M, f"{M}:{autre}", f"{M}:{un_autre}"] and b.p.positions[M]["reel"] and juste(b, banque)
+    assert b.p.refus_achat(M, "C" * 44, reel=True) == "déjà en portefeuille"     # une seule vraie position par coin
+    assert not b.p.refus_achat(M, "C" * 44)                                      # mais son essai, lui, continue
+    assert ecrire(b, "/vendre") and sorted(b.p.positions) == [f"{M}:{autre}", f"{M}:{un_autre}"] and juste(b, banque)
+    assert "Copies en cours : 0" in b.bilan_reel() and "Copies en cours : 2" in b.bilan()
+
+
 def test_frais_plafonnes(b, banque):
     """Même pour une petite mise et quand Jupiter en demande beaucoup, les frais restent sous 5 %."""
     banque.priorite = SOL // 100

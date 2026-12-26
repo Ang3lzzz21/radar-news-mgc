@@ -10,6 +10,7 @@ import pytest
 import copieur as c
 
 W, X, M = "W" * 44, "X" * 44, "M" * 44
+F = f"{M}:{W}"  # la copie fictive de l'achat de M par W
 # Recopiées du registre officiel @solana/spl-token-registry, et non du module :
 # une faute de frappe y ferait ignorer en silence tous les trades en dollars.
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -218,14 +219,14 @@ def jouer(b, monkeypatch, *txs):
 
 def surveiller(b):
     async def f():
-        await b.surveiller_position(M)
+        await b.surveiller_position(F)
         await asyncio.sleep(0)
     asyncio.run(f())
 
 
 def test_achat_puis_ventes(bot, monkeypatch):
     jouer(bot, monkeypatch, tx(**ACHAT))
-    assert bot.p.positions[M]["symbole"] == "XYZ"
+    assert bot.p.positions[F]["symbole"] == "XYZ"
     assert bot.p.e["solde"] == pytest.approx(10 - 0.101)
     assert "+1% par rapport au sien" in bot.messages[0] and "Comme &lt;Toto&gt;, qui a mis 1.00 SOL" in bot.messages[0]
     bot.prix = 2000.0
@@ -261,19 +262,71 @@ def test_refus(bot, monkeypatch, capsys):
     assert not bot.messages
     bot.traders = {W}
     jouer(bot, monkeypatch, il_y_a(45))                 # il garde tout : on copie, même 45 minutes après
-    assert M in bot.p.positions and "il y a 45 min" in bot.messages[0]
+    assert F in bot.p.positions and "il y a 45 min" in bot.messages[0]
+
+
+def jouer_comme(b, monkeypatch, qui, t):
+    """La même transaction, faite par un autre trader."""
+    monkeypatch.setattr(c, "lire_transaction", lambda s: json.loads(json.dumps(t).replace(W, qui)))
+
+    async def f():
+        await b.sur_signature(qui, f"{time.time()}{qui}")
+        await asyncio.sleep(0)
+    asyncio.run(f())
+
+
+def test_chacun_son_essai(bot, monkeypatch, capsys):
+    """Deux traders achètent le même coin : une copie pour chacun, vendue quand lui vend, comptée dans son essai à lui."""
+    bot.traders = {W, X}
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    bot.prix = 1100.0
+    jouer_comme(bot, monkeypatch, X, tx(-1.1, 0, 10**6))
+    p = bot.p.positions
+    assert {cle: q["trader"] for cle, q in p.items()} == {F: W, f"{M}:{X}": X} and p[F]["quantite"] > p[f"{M}:{X}"]["quantite"]
+    assert "Copies en cours : 2" in bot.bilan() and "Achat ignoré" not in capsys.readouterr().out
+    bot.prix = 2000.0
+    jouer(bot, monkeypatch, tx(1, 10**6, 0))            # le premier vend tout : la copie de l'autre ne bouge pas
+    assert list(p) == [f"{M}:{X}"] and p[f"{M}:{X}"]["reste"] == 1 and "Acheté comme &lt;Toto&gt;." in bot.messages[-1]
+    bot.prix = 500.0
+    jouer_comme(bot, monkeypatch, X, tx(.5, 10**6, 0))
+    traders = bot.p.e["traders"]
+    assert not p and [traders[w]["copies"] for w in (W, X)] == [1, 1] and traders[W]["gain"] > 0 > traders[X]["gain"]
+    assert f"Acheté comme {c.court(X)}. Raison : le trader vend." in bot.messages[-1]
+
+
+def test_places_occupees(bot, monkeypatch, capsys):
+    monkeypatch.setattr(c, "POSITIONS_MAX", 1)
+    bot.traders = {W, X}
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    jouer_comme(bot, monkeypatch, X, tx(**ACHAT))
+    assert list(bot.p.positions) == [F] and "trop de positions ouvertes" in capsys.readouterr().out
+    assert bot.p.refus_achat(X, X, reel=True) != "trop de positions ouvertes"   # les vraies sont comptées à part
+
+
+def test_positions_de_l_ancienne_version(bot, monkeypatch):
+    """La version d'avant rangeait les achats fictifs sous l'adresse du coin seule : on les retrouve, et on les vend."""
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    p = bot.p.positions
+    p[M] = p.pop(F)
+    p[X] = {**p[M], "reel": True}
+    del p[M]["reel"]                                    # la toute première version ne le notait pas
+    bot.p.sauver()
+    bot.p = c.Portefeuille(bot.p.fichier)
+    assert sorted(bot.p.positions) == [F, X] and not bot.p.positions[F]["reel"] and bot.p.positions[X]["reel"]
+    jouer(bot, monkeypatch, tx(1, 10**6, 0))
+    assert list(bot.p.positions) == [X] and "Vente fictive de XYZ" in bot.messages[-1]
 
 
 def test_petites_ventes_regroupees(bot, monkeypatch):
     jouer(bot, monkeypatch, tx(**ACHAT))
-    depart = bot.p.positions[M]["quantite"]
+    depart = bot.p.positions[F]["quantite"]
     jouer(bot, monkeypatch, tx(1, 100, 90))
     surveiller(bot)
-    assert bot.p.positions[M]["quantite"] == depart
+    assert bot.p.positions[F]["quantite"] == depart
     jouer(bot, monkeypatch, tx(1, 90, 70))
-    assert bot.p.positions[M]["quantite"] == pytest.approx(depart * 0.7, abs=1)
+    assert bot.p.positions[F]["quantite"] == pytest.approx(depart * 0.7, abs=1)
     surveiller(bot)
-    assert bot.p.positions[M]["quantite"] == pytest.approx(depart * 0.7, abs=1)
+    assert bot.p.positions[F]["quantite"] == pytest.approx(depart * 0.7, abs=1)
 
 
 def test_pas_de_miettes(bot, monkeypatch):
@@ -285,12 +338,12 @@ def test_pas_de_miettes(bot, monkeypatch):
 def test_garder_comme_lui(bot, monkeypatch):
     """Tant qu'il garde, on garde, même si le prix s'effondre. Sauf après 30 jours, ou si le coin est invendable."""
     jouer(bot, monkeypatch, tx(**ACHAT))
-    depart = bot.p.positions[M]["quantite"]
+    depart = bot.p.positions[F]["quantite"]
     for bot.prix in (100.0, 3000.0):
         surveiller(bot)
-        assert bot.p.positions[M]["quantite"] == depart
+        assert bot.p.positions[F]["quantite"] == depart
     assert "valeur 0.29 SOL" in bot.bilan()             # au prix du moment, pas au prix d'achat
-    bot.p.positions[M]["ouvert"] -= 31 * 86400
+    bot.p.positions[F]["ouvert"] -= 31 * 86400
     surveiller(bot)
     assert not bot.p.positions and "30 jours" in bot.messages[-1]
     bot.prix = 1000.0
@@ -306,7 +359,7 @@ def test_prendre_le_gain(bot, monkeypatch, capsys):
     jouer(bot, monkeypatch, tx(**ACHAT), tx(1, 10**6, 5 * 10**5))
     bot.prix = 3000.0
     surveiller(bot)
-    assert bot.p.positions[M]["cout"] == pytest.approx(.0505)                 # la moitié, vendue avec lui à x1
+    assert bot.p.positions[F]["cout"] == pytest.approx(.0505)                 # la moitié, vendue avec lui à x1
     bot.prix = 3200.0
     surveiller(bot)
     assert not bot.p.positions and "Raison : il vaut 3 fois ce qu'il a coûté, je prends le gain" in bot.messages[-1]
@@ -315,14 +368,14 @@ def test_prendre_le_gain(bot, monkeypatch, capsys):
     jouer(bot, monkeypatch, tx(-1, 5 * 10**5, 15 * 10**5))
     assert not bot.p.positions and "il en avait déjà" in capsys.readouterr().out
     jouer(bot, monkeypatch, tx(-1, 10**4, 10**4 + 10**6))                     # il lui en restait des miettes
-    assert M in bot.p.positions
+    assert F in bot.p.positions
 
 
 def test_vente_ratee_est_reprise(bot, monkeypatch):
     jouer(bot, monkeypatch, tx(**ACHAT))
     bot.prix = None
     jouer(bot, monkeypatch, tx(1, 500, 0))
-    assert M in bot.p.positions
+    assert F in bot.p.positions
     bot.prix = 1000.0
     surveiller(bot)
     assert not bot.p.positions and "le trader vend" in bot.messages[-1]
@@ -332,10 +385,10 @@ def test_vente_jamais_vue_est_rattrapee(bot, monkeypatch):
     jouer(bot, monkeypatch, tx(**ACHAT))
     bot.solde_trader = 0
     for attendu in (True, False):  # il faut deux contrôles de suite
-        bot.p.positions[M]["ouvert"] -= c.CONTROLE_TRADER + 1
+        bot.p.positions[F]["ouvert"] -= c.CONTROLE_TRADER + 1
         bot.controles.clear()
         surveiller(bot)
-        assert (M in bot.p.positions) is attendu
+        assert (F in bot.p.positions) is attendu
     assert "n'a plus ce token" in bot.messages[-1]
 
 
@@ -355,14 +408,14 @@ def test_vente_pendant_un_achat(bot, monkeypatch):
 def test_jamais_deux_fois(bot, monkeypatch):
     """La même vente, lue deux fois en même temps, ne compte qu'une fois."""
     jouer(bot, monkeypatch, tx(**ACHAT))
-    depart = bot.p.positions[M]["quantite"]
+    depart = bot.p.positions[F]["quantite"]
     monkeypatch.setattr(c, "lire_transaction", lambda s: tx(1, 10**6, 5 * 10**5))
 
     async def f():
         assert await asyncio.gather(bot._traiter(W, "V"), bot._traiter(W, "V")) == ["ordre"] * 2
         await asyncio.sleep(0)
     asyncio.run(f())
-    assert bot.p.positions[M]["quantite"] == pytest.approx(depart / 2, abs=1)
+    assert bot.p.positions[F]["quantite"] == pytest.approx(depart / 2, abs=1)
 
 
 class Chaine:
@@ -437,13 +490,13 @@ def test_passage(bot, monkeypatch):
     chaine.ajouter("ACHAT", tx(**ACHAT))
     chaine.ajouter("ECHEC", tx(-1, 0, 9, err={"x": 1}))
     p = tour()
-    assert M in p.positions and "Achat fictif" in bot.messages[0] and len(bot.messages) == 1
+    assert F in p.positions and "Achat fictif" in bot.messages[0] and len(bot.messages) == 1
     assert chaine.lues == ["SPAM", "ACHAT"] and repere(p) == "ACHAT"
 
     chaine.ajouter("VENTE 1", tx(1, 10**6, 6 * 10**5))
     chaine.ajouter("VENTE 2", tx(1, 6 * 10**5, 0))
     chaine.illisibles = {"VENTE 1"}
-    assert M in tour().positions and chaine.lues == ["VENTE 1"]  # on attend, sans sauter à la vente 2
+    assert F in tour().positions and chaine.lues == ["VENTE 1"]  # on attend, sans sauter à la vente 2
     chaine.illisibles.clear()
     p = tour()
     assert chaine.lues == ["VENTE 1", "VENTE 2"] and not p.positions and p.e["traders"][W]["copies"] == 1
@@ -472,11 +525,11 @@ def test_passage(bot, monkeypatch):
         m.setattr(c, "infos_token", en_panne)
         assert not tour().positions and repere(p) == "REVENTE"  # Jupiter en panne : on y reviendra
     p = tour()
-    assert M in p.positions and repere(p) == "ACHAT 2"
+    assert F in p.positions and repere(p) == "ACHAT 2"
     p.e["reperes"][W]["signature"] = "DISPARUE"         # repère perdu : ne pas rejouer les anciennes ventes
     p.sauver()
     p = tour()
-    assert M in p.positions and "VENTE 1" not in chaine.lues and "REVENTE" not in chaine.lues
+    assert F in p.positions and "VENTE 1" not in chaine.lues and "REVENTE" not in chaine.lues
     p.positions.clear()
 
     p.e["traders"][W] = {"copies": c.ESSAI_TRADER, "gagnantes": 0, "gain": -0.1}
@@ -513,14 +566,14 @@ def test_veille(bot, monkeypatch):
     assert not chaine.lues
 
     chaine.ajouter("A", tx(**ACHAT))
-    veiller(bot, lambda: M in bot.p.positions and repere() == "A")
+    veiller(bot, lambda: F in bot.p.positions and repere() == "A")
     chaine.ajouter("V", tx(1, 10**6, 5 * 10**5))
     veiller(bot, lambda: repere() == "V")
     assert "Achat" in bot.messages[0] and "(en partie)" in bot.messages[1]
     assert chaine.lues == ["A", "V"]
 
     # Après un redémarrage, un serveur en retard ne connaît pas encore « V » : la vente n'est pas recomptée.
-    reste, demandes = bot.p.positions[M]["quantite"], []
+    reste, demandes = bot.p.positions[F]["quantite"], []
     bot.vues.clear()
     with monkeypatch.context() as m:
         m.setattr(c, "RELECTURE_MAX", 0)
@@ -528,7 +581,7 @@ def test_veille(bot, monkeypatch):
             demandes.append(a) or [{"signature": n, "err": None, "blockTime": chaine.txs[n]["blockTime"],
                                     "slot": chaine.txs[n]["slot"]} for n in ("A", "VIEUX")]))
         veiller(bot, lambda: len(demandes) > 5)
-    assert repere() == "V" and bot.p.positions[M]["quantite"] == reste and chaine.lues == ["A", "V"]
+    assert repere() == "V" and bot.p.positions[F]["quantite"] == reste and chaine.lues == ["A", "V"]
 
     # Solana ne répond plus ; le trader vend le reste pendant ce temps.
     bot.messages.clear()
@@ -558,8 +611,8 @@ def test_archives_en_panne(bot, monkeypatch):
 
     chaine.ajouter("A", tx(**ACHAT), age=0)
     chaine.recentes = 1
-    veiller(bot, lambda: M in bot.p.positions)
-    depart = bot.p.positions[M]["quantite"]
+    veiller(bot, lambda: F in bot.p.positions)
+    depart = bot.p.positions[F]["quantite"]
     chaine.ajouter("PUB", tx(sol=0, avant=5, apres=5), age=0)
     veiller(bot, lambda: bot.bloc[1] == 22)                # une publicité ne change pas son solde : on ne la voit pas
     assert chaine.lues == ["A"]
@@ -569,17 +622,17 @@ def test_archives_en_panne(bot, monkeypatch):
     def fin():
         if "PUB" in chaine.lues:
             chaine.retard = 0
-        return bot.p.positions[M]["quantite"] < depart
+        return bot.p.positions[F]["quantite"] < depart
     veiller(bot, fin)
     assert chaine.lues == ["A", "PUB", "V"] and W in bot.muets
     repere = bot.p.e["reperes"][W]
     assert repere["signature"] == "" and repere["faits"] == ["A", "V"]
 
-    reste = bot.p.positions[M]["quantite"]              # redémarrage, et les archives répondent de nouveau
+    reste = bot.p.positions[F]["quantite"]              # redémarrage, et les archives répondent de nouveau
     b = c.Copieur(c.Portefeuille(bot.p.fichier))
     b.dire, b.traders, chaine.recentes = bot.dire, {W}, None
     veiller(b, lambda: b.p.e["reperes"][W]["signature"] == "V")
-    assert "A" not in chaine.lues[3:] and "V" not in chaine.lues[3:] and b.p.positions[M]["quantite"] == reste
+    assert "A" not in chaine.lues[3:] and "V" not in chaine.lues[3:] and b.p.positions[F]["quantite"] == reste
     assert b.p.e["reperes"][W]["faits"] == []
 
 
@@ -810,7 +863,7 @@ def test_bilan_du_jour(bot, monkeypatch):
         return len(bot.messages)
     assert [matin(j) for j in (5, 6, 11, 11, 12)] == [0, 0, 1, 1 - 1, 0]  # le 11 janvier 2027 est un lundi
     jouer(bot, monkeypatch, tx(**ACHAT))
-    assert matin(12) == 0 and matin(13) == 1 and "Coins gardés en ce moment : 1" in bot.messages[0]
+    assert matin(12) == 0 and matin(13) == 1 and "Copies en cours : 1" in bot.messages[0]
     assert matin(14) == 0
 
 

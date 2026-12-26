@@ -437,9 +437,11 @@ class Portefeuille:
             "depose": 0.0,       # SOL envoyés par l'utilisateur, moins ceux qu'il a repris
             "base": 0.0,         # SOL à partir desquels on mesure les pertes
             "gain_jour": 0.0, "ordres": {}, "traders": {}})
-        for p in self.positions.values():  # notés par une version plus ancienne du bot
+        for cle, p in list(self.positions.items()):  # notés par une version plus ancienne du bot
             p.setdefault("reel", False)
             p.setdefault("mise", MISE)
+            if not p["reel"] and cle == jeton(cle):
+                self.positions[f"{cle}:{p['trader']}"] = self.positions.pop(cle)
         for s in [*self.e["traders"].values(), *self.e["reel"]["traders"].values()]:
             s.setdefault("parts", s["gain"] / MISE)
             s.setdefault("carres", s["parts"] ** 2)
@@ -455,7 +457,13 @@ class Portefeuille:
 
     @property
     def positions(self):
+        """Une seule vraie par coin, sous l'adresse du coin. Les fictives sont à part, une par trader : l'essai de l'un
+        ne dépend pas des coins que les autres ont achetés avant lui, et ne bloque jamais un vrai achat."""
         return self.e["positions"]
+
+    def tenues(self, mint, wallet):
+        """Celles que l'on doit à ce trader, pour ce coin."""
+        return [cle for cle, p in self.positions.items() if jeton(cle) == mint and p["trader"] == wallet]
 
     def nouveau_jour(self):
         if self.e["jour"] == jour():
@@ -472,10 +480,10 @@ class Portefeuille:
     def mise_reelle(self):
         return round(min(MISE_REELLE_MAX, max(MISE_REELLE_MIN, PART_REELLE * self.argent_reel()[1])), 4)
 
-    def refus_achat(self, mint, reel=False):
-        if mint in self.positions:
+    def refus_achat(self, mint, wallet, reel=False):
+        if self.tenues(mint, wallet) or reel and mint in self.positions:
             return "déjà en portefeuille"
-        if len(self.positions) >= POSITIONS_MAX:
+        if sum(p["reel"] == reel for p in self.positions.values()) >= POSITIONS_MAX:
             return "trop de positions ouvertes"
         libre, total = self.argent_reel() if reel else (self.e["solde"], 0)
         if libre < (self.mise_reelle() + RESERVE if reel else MISE + FRAIS_ORDRE):
@@ -491,7 +499,7 @@ class Portefeuille:
         if not reel:
             cout = MISE + FRAIS_ORDRE
             self.e["solde"] -= cout
-        self.positions[mint] = {
+        self.positions[mint if reel else f"{mint}:{trader}"] = {
             "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
             "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
             "reste": 1.0,    # part que le trader garde depuis notre dernière vente
@@ -500,9 +508,9 @@ class Portefeuille:
         self.e["mouvement"] = True
         self.sauver()
 
-    def vendre(self, mint, quantite, recu):
+    def vendre(self, cle, quantite, recu):
         """Vend `quantite` tokens contre `recu` SOL net. Renvoie le gain de cette vente."""
-        p = self.positions[mint]
+        p = self.positions[cle]
         cout = p["cout"] * quantite / p["quantite"]
         gain = recu - cout
         compte = self.e["reel"] if p["reel"] else self.e
@@ -520,7 +528,7 @@ class Portefeuille:
             s["gain"] += p["gain"]
             s["parts"] += p["gain"] / p["mise"]  # en nombre de mises
             s["carres"] += (p["gain"] / p["mise"]) ** 2
-            del self.positions[mint]
+            del self.positions[cle]
         self.e["mouvement"] = True
         self.sauver()
         return gain
@@ -567,7 +575,7 @@ class Portefeuille:
 
     def bilan(self, valeurs, reel=False):
         """`valeurs` : SOL qu'on recevrait en vendant chaque position maintenant."""
-        valeurs = {m: v for m, v in valeurs.items() if self.positions[m]["reel"] == reel}
+        valeurs = {cle: v for cle, v in valeurs.items() if self.positions[cle]["reel"] == reel}
         ouvert = sum(valeurs.values())
         if reel:
             compte, depart, libre = self.e["reel"], self.e["reel"]["depose"], self.argent_reel()[0]
@@ -577,7 +585,7 @@ class Portefeuille:
         lignes = ["💰 <b>Vrai argent</b>" if reel else "📒 <b>Bilan du copieur (argent fictif)</b>",
                   f"{'Déposé' if reel else 'Départ'} : {depart:.2f} SOL",
                   f"Aujourd'hui : {total:.2f} SOL" + (f" ({total / depart - 1:+.1%})" if depart else ""),
-                  f"Coins gardés en ce moment : {len(valeurs)} (valeur {ouvert:.2f} SOL)"]
+                  f"Copies en cours : {len(valeurs)} (valeur {ouvert:.2f} SOL)"]
         for w, s in sorted(compte["traders"].items(), key=lambda x: -x[1]["gain"])[:30]:
             lignes.append(f"• {radar.esc(self.nom(w))} : {s['gain']:+.3f} SOL, "
                           f"copies gagnantes : {s['gagnantes']} sur {s['copies']}")
@@ -595,6 +603,11 @@ def jour(decalage=0):
 
 def court(wallet):
     return f"{wallet[:4]}…{wallet[-4:]}"
+
+
+def jeton(cle):
+    """L'adresse du coin, d'après le nom d'une position."""
+    return cle.partition(":")[0]
 
 
 def milliers(n):
@@ -630,7 +643,7 @@ class Copieur:
         self.bloc = 0, 0    # (heure, bloc) de la dernière réponse prise en compte
         self.verrous = {}
         self.controles = {}
-        self.valeurs = {}  # {token: SOL qu'on recevrait en le vendant maintenant}
+        self.valeurs = {}  # {position: SOL qu'on recevrait en la vendant maintenant}
         self.sol_usd = (0, 0)  # (heure, dollars pour un SOL)
         self.muets = set()  # traders dont la liste de trades est illisible en ce moment
         self.taches = set()
@@ -828,7 +841,7 @@ class Copieur:
             mise = self.p.mise_reelle() if reel else MISE
             frais = FRAIS_ORDRE * min(1, mise / MISE)
             retard = time.time() - heure
-            raison = self.p.refus_achat(mint, reel)
+            raison = self.p.refus_achat(mint, wallet, reel)
             if retard > RETARD_MAX * 60:
                 raison = f"trop tard ({duree(retard)})"
             # Copier un ajout rapporte moins qu'un premier achat, et on a peut-être déjà vendu ce coin au plus haut.
@@ -866,11 +879,11 @@ class Copieur:
                     print(f"Achat de {mint} à refaire : {e}", flush=True)
                     return False
             # D'autres achats ont pu passer pendant les appels réseau, ou l'utilisateur tout arrêter.
-            raison = raison or self.p.refus_achat(mint, reel)
+            raison = raison or self.p.refus_achat(mint, wallet, reel)
             if reel and not self.en_reel(wallet):
                 raison = "achats arrêtés"
             if raison:
-                if mint not in self.p.positions:
+                if not self.p.tenues(mint, wallet):
                     print(f"Achat ignoré {mint} ({court(wallet)}) : {raison}", flush=True)
                 return True
             symbole = infos.get("symbol") or court(mint)
@@ -903,36 +916,34 @@ class Copieur:
     async def copier_vente(self, wallet, ordre):
         mint = ordre["mint"]
         async with self.verrou(mint):
-            p = self.p.positions.get(mint)
-            if not p or p["trader"] != wallet:
-                return
-            p["reste"] *= 1 - ordre["part"]
-            self.p.sauver()
-            await self.suivre_vente(mint)
+            for cle in self.p.tenues(mint, wallet):
+                self.p.positions[cle]["reste"] *= 1 - ordre["part"]
+                self.p.sauver()
+                await self.suivre_vente(cle)
 
     # Les méthodes ci-dessous, jusqu'à surveiller_position, supposent que le verrou du token est déjà pris.
 
-    async def suivre_vente(self, mint, raison="le trader vend"):
+    async def suivre_vente(self, cle, raison="le trader vend"):
         """Vend la même part que le trader. En cas d'échec, la surveillance réessaie."""
-        p = self.p.positions[mint]
-        if 1 - p["reste"] >= VENTE_MIN and await self._vendre(mint, 1 - p["reste"], raison):
+        p = self.p.positions[cle]
+        if 1 - p["reste"] >= VENTE_MIN and await self._vendre(cle, 1 - p["reste"], raison):
             p["reste"] = 1.0  # sans effet si tout est vendu : la position n'existe plus
             self.p.sauver()
 
-    async def _vendre(self, mint, part, raison):
-        p = self.p.positions[mint]
+    async def _vendre(self, cle, part, raison):
+        p = self.p.positions[cle]
         tout = p["cout"] * (1 - part) < RESTE_MIN * p["mise"]
         quantite = p["quantite"] if tout else int(p["quantite"] * part)
         if quantite <= 0:
             return False
         if p["reel"]:
-            return await self._vendre_reel(mint, quantite, raison)
+            return await self._vendre_reel(cle, quantite, raison)
         try:
-            recu = net(await asyncio.to_thread(coter, mint, SOL, quantite))
+            recu = net(await asyncio.to_thread(coter, jeton(cle), SOL, quantite))
         except ErreurApi as e:
-            print(f"Vente de {mint} à refaire : {e}", flush=True)
+            print(f"Vente de {jeton(cle)} à refaire : {e}", flush=True)
             return False
-        self._solder(mint, quantite, recu, raison)
+        self._solder(cle, quantite, recu, raison)
         return True
 
     async def _vendre_reel(self, mint, quantite, raison):
@@ -1079,56 +1090,58 @@ class Copieur:
                             f"Il reste {self.total_reel():.3g} SOL sur {reel['base']:.3g}. Je continue les ventes.\n"
                             "/retirer pour récupérer le reste, ou <b>OUI</b> pour continuer quand même.")
 
-    def _solder(self, mint, quantite, recu, raison):
-        p = self.p.positions[mint]
+    def _solder(self, cle, quantite, recu, raison):
+        p = self.p.positions[cle]
         symbole, tout = p["symbole"], quantite == p["quantite"]
-        gain = self.p.vendre(mint, quantite, recu)
+        gain = self.p.vendre(cle, quantite, recu)
         if tout:
-            self.valeurs.pop(mint, None)
+            self.valeurs.pop(cle, None)
         libre = self.p.argent_reel()[0] if p["reel"] else self.p.e["solde"]
         self.lancer(self.dire(
             f"{'✅' if gain > 0 else '🔴'} <b>Vente {'en vrai' if p.get('reel') else 'fictive'} de "
             f"{radar.esc(symbole)}</b>{'' if tout else ' (en partie)'} : {gain:+.4f} SOL\n"
-            f"Raison : {raison}. Disponible : {libre:.3f} SOL", silence=not p["reel"]))
+            f"Acheté comme {radar.esc(self.p.nom(p['trader']))}. Raison : {raison}.\n"
+            f"Disponible : {libre:.3f} SOL", silence=not p["reel"]))
 
-    async def _trader_parti(self, mint):
+    async def _trader_parti(self, cle):
         """Dernier filet si une vente a été manquée : le trader a-t-il encore le token ?"""
-        p = self.p.positions[mint]
-        if time.time() - max(p["ouvert"], self.controles.get(mint, 0)) < CONTROLE_TRADER:
+        p = self.p.positions[cle]
+        if time.time() - max(p["ouvert"], self.controles.get(cle, 0)) < CONTROLE_TRADER:
             return False
-        self.controles[mint] = time.time()
+        self.controles[cle] = time.time()
         try:
-            solde = await asyncio.to_thread(solde_token, p["trader"], mint)
+            solde = await asyncio.to_thread(solde_token, p["trader"], jeton(cle))
         except ErreurApi:
             return False
         p["absences"] = 0 if solde else p["absences"] + 1
         return p["absences"] >= 2  # deux fois : un serveur en retard peut répondre zéro
 
-    async def surveiller_position(self, mint):
+    async def surveiller_position(self, cle):
+        mint = jeton(cle)
         async with self.verrou(mint):
-            p = self.p.positions.get(mint)
+            p = self.p.positions.get(cle)
             if not p:
                 return
             try:
-                self.valeurs[mint] = net(await asyncio.to_thread(coter, mint, SOL, p["quantite"]))
+                self.valeurs[cle] = net(await asyncio.to_thread(coter, mint, SOL, p["quantite"]))
             except SansRoute:
-                self.valeurs[mint] = 0.0
+                self.valeurs[cle] = 0.0
                 p["echecs"] += 1
                 if p["echecs"] >= ESSAIS_SANS_ROUTE:
-                    self._solder(mint, p["quantite"], 0.0, "revente impossible, perte totale")
+                    self._solder(cle, p["quantite"], 0.0, "revente impossible, perte totale")
                 return
             except ErreurApi as e:
                 print(f"Prix de {p['symbole']} indisponible : {e}", flush=True)
                 return  # panne du service : on ne conclut rien
             p["echecs"] = 0
             if time.time() - p["ouvert"] > DUREE_MAX_J * 86400:
-                await self._vendre(mint, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
-            elif self.valeurs[mint] >= GAIN_MAX * p["cout"]:
-                await self._vendre(mint, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
-            elif await self._trader_parti(mint):
-                await self._vendre(mint, 1, "le trader n'a plus ce token")
+                await self._vendre(cle, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
+            elif self.valeurs[cle] >= GAIN_MAX * p["cout"]:
+                await self._vendre(cle, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
+            elif await self._trader_parti(cle):
+                await self._vendre(cle, 1, "le trader n'a plus ce token")
             else:
-                await self.suivre_vente(mint)
+                await self.suivre_vente(cle)
 
     async def bilan_du_jour(self):
         """Une fois par jour s'il s'est passé quelque chose, sinon une fois par semaine."""
@@ -1146,14 +1159,14 @@ class Copieur:
         return self.p.bilan(self._valeurs(), reel=True)
 
     def _valeurs(self):
-        return {m: self.valeurs.get(m, p["cout"]) for m, p in self.p.positions.items()}
+        return {cle: self.valeurs.get(cle, p["cout"]) for cle, p in self.p.positions.items()}
 
     def bilan_actuel(self):
-        for mint, p in self.p.positions.items():
+        for cle, p in self.p.positions.items():
             try:
-                self.valeurs[mint] = net(coter(mint, SOL, p["quantite"]))
+                self.valeurs[cle] = net(coter(jeton(cle), SOL, p["quantite"]))
             except SansRoute:
-                self.valeurs[mint] = 0.0
+                self.valeurs[cle] = 0.0
             except ErreurApi as e:  # sans prix : compté au prix d'achat
                 print(f"Prix de {p['symbole']} indisponible : {e}")
         return self.bilan()
@@ -1171,9 +1184,9 @@ class Copieur:
             await asyncio.sleep(10)
 
     async def surveiller(self):
-        for mint in list(self.p.positions):
+        for cle in list(self.p.positions):
             try:
-                await self.surveiller_position(mint)
+                await self.surveiller_position(cle)
             except Exception:  # un coin qui pose problème ne doit pas bloquer les autres
                 traceback.print_exc()
             await asyncio.sleep(3)  # Jupiter accepte une question toutes les deux secondes, et un achat en pose trois
