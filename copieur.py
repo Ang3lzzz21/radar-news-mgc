@@ -1127,11 +1127,24 @@ class Copieur:
         self.traders = {*suivis, *manuels}
         # Un trader repris plus tard ne doit pas nous faire relire des mois de transactions.
         e["reperes"] = {w: r for w, r in e["reperes"].items() if w in self.wallets()}
-        annonce = [e["selection"]["date"], sorted(self.traders), sorted(filter(self.p.approuve, self.traders))]
-        if annonce != e.get("annonce"):
+        prouves = sorted(filter(self.p.approuve, self.traders))
+        annonce, avant = [e["selection"]["date"], sorted(self.traders), prouves], e.get("annonce") or []
+        if annonce != avant:
             await self.dire(self.annonce_traders())
+            for w in prouves:
+                # La première version du bot n'écrivait pas la liste de ceux qui ont fait leurs preuves.
+                if w in e["traders"] and w not in (avant[2] if len(avant) > 2 else []):
+                    await self.dire(self.annonce_reussite(w))
             e["annonce"] = annonce
             self.p.sauver()
+
+    def annonce_reussite(self, wallet):
+        s = self.p.e["traders"][wallet]
+        return (f"✅ <b>{radar.esc(self.p.nom(wallet))} a réussi son essai</b> : {s['parts'] / s['copies']:+.0%} par copie "
+                f"en moyenne, sur {s['copies']} copies fictives.\n" + (
+                    "Je le copie maintenant avec ton argent. /stop pour arrêter."
+                    if self.p.e["reel"]["etat"] == "actif" else
+                    "C'est bon signe, pas une garantie. Pour mettre de l'argent, si tu le veux : /argent"))
 
     def annonce_traders(self):
         lignes = []
@@ -1143,6 +1156,8 @@ class Copieur:
                     if not self.p.approuve(t["wallet"]) else
                     "\n   💰 copié avec ton argent" if self.p.e["reel"]["etat"] == "actif" else "")
                     + f"\n   <code>{t['wallet']}</code>")
+        if any("🧪" in ligne for ligne in lignes):
+            lignes.append("Ces gains passés sont sans doute en partie de la chance : l'essai sert à le savoir.")
         lignes += [f"• <code>{w}</code> (ajouté par toi, non vérifié)" for w in sorted(wallets_manuels())[:20]]
         etudies = f"déjà étudiés : {milliers(self.chercheur.e['etudies'])}" if self.chercheur else ""
         if self.chercheur and self.chercheur.e["espoirs"]:

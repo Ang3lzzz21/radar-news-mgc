@@ -122,28 +122,20 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 |---|---|---|
 | Copie le trader après | 2 à 4 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
-| Traders copiés au départ | miloshquant, et six autres à l'essai | miloshquant |
+| Traders copiés au départ | sept, tous à l'essai | miloshquant |
 | Achats au départ | environ 4 par jour | environ 1 par semaine |
 | Cherche d'autres traders tout seul | oui, jour et nuit | non |
-| Vrai argent | possible (sur le petit serveur seulement) | non |
+| Vrai argent | possible sur le petit serveur, quand un trader a réussi son essai | non |
 
 Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en double.
 
 ### Qui il suit
 
-Plus de 9 000 wallets ont été passés au crible, et une cinquantaine examinés coin par coin. Un seul passe tous les contrôles : miloshquant. Voici ce que le copieur aurait gagné avec lui en 2026, avec 3 % de frais par ordre :
-
-| miloshquant copié | Coins | Gain moyen par copie | Copies gagnantes |
-|---|---|---|---|
-| en mode rapide | 75 | +41 % (entre +12 % et +70 %) | 47 % |
-| en mode gratuit | 41 | +40 % (entre +12 % et +68 %) | 61 % |
-
-Pour le mode rapide, le vrai prix cinq secondes après lui a été relevé sur la blockchain pour ses derniers coins, puis l'écart appliqué à tous.
-
-Six autres sont prometteurs, mais pas prouvés. Le mode rapide les essaie **en argent fictif seulement** :
+Plus de 9 000 wallets ont été passés au crible, et une cinquantaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les sept plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté, avec 3 % de frais par ordre et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades :
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes |
 |---|---|---|---|
+| miloshquant | 58 | +48 % (entre +12 % et +84 %) | 45 % |
 | AKzv…jgjZ | 40 | +30 % (entre +10 % et +50 %) | 70 % |
 | GMEs…Q6f6 | 109 | +16 % (entre −2 % et +34 %) | 35 % |
 | 6fx9…KXeb | 29 | +86 % (entre +2 % et +170 %) | 41 % |
@@ -151,12 +143,21 @@ Six autres sont prometteurs, mais pas prouvés. Le mode rapide les essaie **en a
 | AloneEarly | 36 | +23 % (entre −3 % et +49 %) | 50 % |
 | 9phe…5vZh | 47 | +34 % (entre −12 % et +80 %) | 34 % |
 
-Chaque prix a été relevé sur la blockchain, cinq secondes après chacun de leurs trades. Attention à AKzv…jgjZ : quelques wallets détiennent au départ la moitié de ses coins, qui finissent presque tous à zéro. Pour lui seul, le copieur accepte cette concentration.
+**Ces chiffres sont trop beaux.** En choisissant les meilleurs parmi des milliers, on choisit aussi les plus chanceux. Pour mesurer cette chance, 457 wallets prometteurs ont été rejugés sur d'anciens trades qui n'avaient pas servi à les choisir (80 000 copies, en supposant qu'on achète 5 % plus cher qu'eux et qu'on revend 3 % moins cher) :
+
+| | Gain moyen par copie |
+|---|---|
+| Tous ces wallets | −16 % |
+| Juste après 20 copies à +10 % ou plus, sans coup de chance isolé | −3 %, à 5 % près |
+
+L'essai écarte donc les mauvais traders, mais ceux qui le réussissent sont à peu près à zéro. Rien ne prouve pour l'instant qu'on gagne de l'argent en les copiant.
+
+Attention à AKzv…jgjZ : quelques wallets détiennent au départ la moitié de ses coins, qui finissent presque tous à zéro. Pour lui seul, le copieur accepte cette concentration.
 
 - **Les petits coins seulement.** Sur 9 400 achats de 97 gagnants de fomo, copier leurs coins de moins de 30 000 $ aurait rapporté 5 % en moyenne, et copier ceux de plus de 100 000 $ aurait fait perdre 17 %. Même chez les meilleurs, les gros coins n'ont rien rapporté : le copieur n'en achète pas.
 - **La vitesse compte.** Les bons traders sont suivis par d'autres bots : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 %. Le copieur refuse un achat si le prix a pris plus de 15 %.
 - **Un bon trader ne le reste pas toujours.** 0xx_Hammy a été copié au tout début, puis retiré le 26 décembre 2026 : depuis la fin septembre, le prix prend environ 30 % dans les cinq secondes après lui, et la plupart des copies perdraient.
-- **Ce n'est pas une preuve.** Ces traders ont été choisis parce qu'ils viennent de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. L'argent fictif sert à vérifier sur leurs **nouveaux** trades, sans rien risquer.
+- **Le gain vient de quelques gros coups**, et environ la moitié des copies perdent. L'argent fictif sert à vérifier sur leurs **nouveaux** trades, sans rien risquer.
 - **Rappel** : neuf wallets fomo sur dix [perdent de l'argent](https://bitquery.io/investigations/fomo-app-traders-lose-money), frais compris.
 
 ### Il en cherche d'autres tout seul
@@ -165,9 +166,7 @@ Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : t
 
 1. Il étudie un trader après l'autre : d'abord près de 200 traders prometteurs à qui il manque des preuves (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
 2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades. S'il est prometteur mais que les preuves manquent, il le revoit dix jours plus tard.
-3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, et pas grâce à un seul coup de chance, il peut être copié avec du vrai argent. Après 15 copies sans gain, il est écarté.
-
-Ce tri a-t-il un sens ? Oui, d'après un essai sur sept semaines passées et 8 366 wallets : ceux que les semaines d'avant plaçaient en tête ont ensuite rapporté environ +15 % par copie (385 copies), et ceux qui perdaient ont continué à perdre, −21 % (en supposant qu'on achète 5 % plus cher qu'eux). C'est un indice, pas une preuve : le gain vient de quelques gros coups, et deux copies sur trois ont perdu. C'est pour cela que l'essai en argent fictif existe.
+3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, et pas grâce à un seul coup de chance, il peut être copié avec du vrai argent : c'est bon signe, pas une garantie. Après 15 copies sans gain, il est écarté.
 
 Les traders copiables sont rares : environ un sur mille. Il peut donc se passer des jours, parfois des semaines, entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
 
@@ -179,7 +178,7 @@ Les traders copiables sont rares : environ un sur mille. Il peut donc se passer 
 
 ### Vrai argent
 
-Sur le petit serveur, tout se fait en écrivant au bot sur Telegram :
+Tant qu'aucun trader n'a réussi son essai, il n'y a rien à envoyer : `/argent` répond « pas encore », et le bot vous écrit dès que l'un d'eux y arrive. Ensuite, tout se fait en lui écrivant sur Telegram :
 
 1. `/argent` : il crée son propre wallet et vous donne son adresse.
 2. Envoyez-y des SOL, sur le réseau Solana : 0,1 au minimum, et seulement ce que vous acceptez de **perdre en entier**.
@@ -193,7 +192,7 @@ Sur le petit serveur, tout se fait en écrivant au bot sur Telegram :
 | `/vendre` | revend tout de suite les coins achetés en vrai |
 | `/retirer` | revend tout et vous renvoie l'argent, après un petit envoi d'essai |
 
-- Chaque achat prend un dixième de l'argent, entre 0,02 et 1 SOL, et suit seulement les traders étudiés à fond ou qui ont réussi leur essai.
+- Chaque achat prend un dixième de l'argent, entre 0,02 et 1 SOL, et suit seulement les traders qui ont réussi leur essai.
 - Si un cinquième de l'argent est perdu dans la journée, il attend le lendemain (minuit UTC). Si la moitié est perdue, il s'arrête et vous demande.
 - Les ordres passent par [Jupiter](https://developers.jup.ag/docs/swap/order-and-execute), sans abonnement. Chaque résultat est relu sur la blockchain : une panne ne fait ni acheter deux fois, ni oublier un achat.
 - **Avant de supprimer le serveur, faites `/retirer`** : la clé du wallet n'existe que là, et sans elle l'argent est perdu. `sudo copieur cle` l'affiche, pour en garder une copie.

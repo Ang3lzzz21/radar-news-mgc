@@ -111,12 +111,23 @@ class Telecommande:
 
     # ------------------------------------------------------------ mettre de l'argent
 
+    def prouves(self):
+        """Ceux qu'il copierait avec du vrai argent."""
+        return [w for w in sorted(self.bot.traders) if self.p.approuve(w)]
+
     def assez(self):
         return self.p.argent_reel()[0] >= 0.9 * c.DEPOT_MIN  # son application a pu garder des frais au passage
 
     async def argent(self, _=""):
         if not c.SUR_SERVEUR:
             await self.bot.dire("Le vrai argent ne marche que sur le petit serveur.")
+            return
+        if self.reel["etat"] in ("eteint", "attente") and not self.reel["lamports"] and not self.prouves():
+            await self.bot.dire(
+                "⏳ <b>Pas encore : garde ton argent.</b>\n"
+                "Aucun trader n'a prouvé qu'on gagne en le copiant. Je les essaie avec de l'argent fictif : il leur faut "
+                f"{c.COPIES_REEL} copies, à {c.GAIN_REEL:+.0%} ou plus en moyenne.\n"
+                "Je t'écris dès que l'un d'eux y arrive.")
             return
         if not self.bot.wallet:
             self.bot.wallet = await asyncio.to_thread(argent.Wallet, c.CLE)
@@ -201,10 +212,11 @@ class Telecommande:
         elif self.reel["etat"] in ("pret", "pause"):
             self.reel["etat"], self.reel["base"] = "actif", self.bot.total_reel()
             self.p.sauver()
-            noms = [radar.esc(self.p.nom(w)) for w in sorted(self.bot.traders) if self.p.approuve(w)]
-            await self.bot.dire("🚀 <b>C'est parti, avec ton argent.</b>\n"
-                                f"Je copie en vrai : {', '.join(noms) or 'personne pour le moment'}.\n"
-                                "Tu reçois un message à chaque achat et à chaque vente. /stop pour arrêter.")
+            noms = ", ".join(radar.esc(self.p.nom(w)) for w in self.prouves())
+            await self.bot.dire("🚀 <b>C'est parti, avec ton argent.</b>\n" + (
+                f"Je copie en vrai : {noms}." if noms else
+                "Aucun trader n'a encore réussi son essai : j'attends le premier avant d'acheter en vrai.")
+                + "\nTu reçois un message à chaque achat et à chaque vente. /stop pour arrêter.")
         elif self.reel["etat"] == "eteint":
             await self.aide()
         else:

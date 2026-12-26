@@ -599,6 +599,8 @@ def test_choisir_traders(bot, monkeypatch):
     assert not bot.p.approuve("B" * 44) and not bot.p.approuve(W)
     e["selection"]["traders"][0]["verifie"] = True
     assert bot.p.approuve(W) and len(tour()) == 1       # W peut être copié en vrai : on le dit
+    e["annonce"] = e["annonce"][:2]                     # l'annonce telle que l'écrivait la première version
+    assert len(tour()) == 1 and not tour()
 
     copies("B", 15, -.1)                                # perdant : écarté, A prend sa place
     assert len(tour()) == 1 and noms() == ["A", "C", "W"]
@@ -606,6 +608,8 @@ def test_choisir_traders(bot, monkeypatch):
     assert not bot.p.approuve("C" * 44)
     copies("C", 20, 2.0)                                # 20 copies à +10 % : assez sûr
     assert bot.p.approuve("C" * 44) and "à l'essai" in tour()[0]
+    assert "C a réussi son essai</b> : +10% par copie en moyenne, sur 20 copies" in bot.messages[1] and "/argent" in bot.messages[1]
+    assert len(bot.messages) == 2 and not tour()        # dit une seule fois
     copies("C", 15, -.1, e["reel"])                     # mais il perd en vrai
     assert len(tour()) == 1 and noms() == ["A", "W"]
     copies("A", 39, 1.0)
