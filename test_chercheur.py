@@ -20,7 +20,7 @@ class Chaine:
         self.lus, self.demandes, self.pannes, self.pauses = [], [], [], []
         self.fois, self.apres, self.sortie, self.coins, self.delai = [2.0], [1.0], 1.0, 40, 3600
         self.createur, self.invendus, self.actuel, self.liquidite, self.bruit, self.age = "x", 0, 9.0, 1e6, 0, 3
-        self.txs, self.fomo = {}, []
+        self.txs, self.fomo, self.monnaie, self.pas = {}, [], USDC, 1
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -47,21 +47,21 @@ class Chaine:
             return {"accountIndex": i, "mint": m, "owner": proprio, "uiTokenAmount": {"amount": str(round(n))}}
         return {"slot": bloc, "blockTime": heure, "transaction": {"signatures": [signature], "message": {"accountKeys": [
             {"pubkey": k, "signer": k in (h.PAYEUR, wallet)} for k in
-            (h.PAYEUR, wallet, "coffre " + mint, "caisse " + mint, "jetons " + wallet, "marche " + mint)]}},
-            "meta": {"err": None, "fee": 5000, "preBalances": [10**9] * 6, "postBalances": [10**9] * 6,
+            (h.PAYEUR, wallet, "coffre " + mint, "caisse " + mint, "jetons " + wallet, "marche " + mint, "argent " + wallet)]}},
+            "meta": {"err": None, "fee": 5000, "preBalances": [10**9] * 7, "postBalances": [10**9] * 7,
                      "preTokenBalances": [b(2, mint, "marche " + mint, reserve + unites), b(4, mint, wallet, max(0, -unites)),
                                           b(3, monnaie, "marche " + mint, argent - dollars * par),
-                                          b(1, monnaie, wallet, (solde + max(0, dollars)) * par)],
+                                          b(6, monnaie, wallet, (solde + max(0, dollars)) * par)],
                      "postTokenBalances": [b(2, mint, "marche " + mint, reserve), b(4, mint, wallet, max(0, unites)),
                                            b(3, monnaie, "marche " + mint, argent),
-                                           b(1, monnaie, wallet, (solde + max(0, -dollars)) * par)]}}
+                                           b(6, monnaie, wallet, (solde + max(0, -dollars)) * par)]}}
 
     def trader(self, wallet):
         """Ses transactions, de la plus ancienne à la plus récente."""
-        debut, liste = time.time() - self.age * JOUR - self.coins * JOUR, []
+        debut, liste = time.time() - self.age * JOUR - self.coins * JOUR * self.pas, []
         self.txs = {k: t for k, t in self.txs.items() if not k.startswith("suite")}
         for i in range(self.coins):
-            mint, heure, bloc, fois = f"T{i:02}" + "y" * 41, debut + i * JOUR, 10**6 * (i + 1), self.fois[i % len(self.fois)]
+            mint, heure, bloc, fois = f"T{i:03}" + "y" * 40, debut + i * JOUR * self.pas, 10**6 * (i + 1), self.fois[i % len(self.fois)]
             arrivee = bloc + round(5 / h.BLOC)
             for nom, t, x, dollars, unites, prix, suite in (
                     ("achat", heure, bloc, 100, 10**8, 1e-6, self.apres[i % len(self.apres)]),
@@ -69,7 +69,7 @@ class Chaine:
                 if nom == "vente" and i < self.invendus:
                     continue
                 s = f"{wallet[0]} {nom} {i}"
-                self.txs[s] = self.tx(s, wallet, mint, t, x, dollars, unites, prix)
+                self.txs[s] = self.tx(s, wallet, mint, t, x, dollars, unites, prix, monnaie=self.monnaie)
                 liste.append({"signature": s, "err": None, "blockTime": t})
                 if suite != 1.0:                        # quelqu'un d'autre échange juste après lui
                     s = f"suite {mint} {x}"
@@ -99,6 +99,8 @@ class Chaine:
             assert int(options["before"].split()[1]) - self.txs[fin]["slot"] in (23, 24)  # cinq secondes après lui
             s = f"suite {sujet[7:]} {self.txs[fin]['slot']}"
             return [{"signature": s, "err": None}] if s in self.txs else []
+        if sujet == "argent " + BON:                    # son compte en dollars : ses trades, sans le bruit
+            return [s for s in self.trader(BON)[::-1] if not s["signature"].startswith("bruit")][:options["limit"]]
         return self.trader(sujet)[::-1][:options["limit"]]
 
 
@@ -150,6 +152,42 @@ def test_ecarter_vite(chaine, x):
     assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
     assert etudier(bruit=20) == ("la plupart de ses transactions ne sont pas des trades de coins", 60)
     assert etudier(bruit=200) == ("trop rapide pour être copié", 0)
+
+
+def test_abandon(chaine, x):
+    """Plus il a lu de coins, plus il est exigeant : un trader moyen ne lui coûte pas une étude complète."""
+    def coins_lus(*fois):
+        chaine.fois = list(fois)
+        return int(x.etudier(BON)[1].split("(")[1].split()[0])
+    chaine.coins = 170
+    assert coins_lus(2.0) == 170 and coins_lus(.9) == 10
+    assert coins_lus(.35, .35, .35, 3.2) == 40          # un coin sur quatre triple : il perd un peu
+    assert coins_lus(.35, .35, .35, 3.8) == 80          # il gagne trop peu
+    assert coins_lus(.35, .35, .35, 5.0) == 170
+
+
+def test_lire_moins(chaine, x):
+    """Il ignore ce qui ne touche pas les dollars d'un trader qui paie en dollars, sans rien changer au verdict."""
+    attendu = x.etudier(BON)
+    chaine.bruit = 4
+    chaine.lus.clear()
+    assert x.etudier(BON) == attendu
+    utiles = sum(not s.startswith("bruit") for s in chaine.lus)
+    assert utiles == 80 and len(chaine.lus) < 80 + h.TRI
+    chaine.monnaie = WSOL                               # il paie en SOL : il faut tout lire
+    chaine.lus.clear()
+    assert x.etudier(BON)[1] == attendu[1] and len(chaine.lus) == 40 * 6
+
+
+def test_trades_recents(chaine, x):
+    """Beaucoup de trades ces deux derniers jours : ils ne comptent pas encore, il les lit en dernier."""
+    chaine.age, chaine.pas = 0, 1 / 24                  # un coin par heure, jusqu'à maintenant
+    chaine.coins, chaine.fois, chaine.actuel = 24 * 38, [.9], .9
+    chaine.lus.clear()
+    assert x.etudier(BON)[1] == "-22% par copie, à 0% près (10 coins)" and len(chaine.lus) < 30
+    chaine.fois, chaine.delai = [2.0], 2                # il revend presque tout avant que notre copie n'arrive
+    chaine.lus.clear()
+    assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 150
 
 
 def test_coins_non_vendus(chaine, x):

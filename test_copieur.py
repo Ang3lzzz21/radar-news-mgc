@@ -48,6 +48,9 @@ def test_analyser():
     assert c.analyser_tx(tx(-1, 0, 500, err={"x": 1}), W) is None
     assert c.analyser_tx(tx(-1, 0, 500), X) is None
     assert c.analyser_tx(tx(-1, 500, 400, extra=[(X, 9, 0)]), W) is None  # dépôt dans un pool
+    pari = tx(**ACHAT)
+    pari["transaction"]["message"]["accountKeys"].append({"pubkey": c.PARIS, "signer": False})
+    assert c.analyser_tx(pari, W) is None
 
 
 @pytest.mark.parametrize("dollar", [USDC, USDT])

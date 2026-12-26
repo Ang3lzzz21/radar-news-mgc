@@ -46,6 +46,7 @@ SOL = "So11111111111111111111111111111111111111112"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
 STABLES = {USDC, USDT}
+PARIS = "prediCtPZCttYMvm2W3PtxmMxLmT1dtN7riU6Cxh6tM"  # programme des paris (« le Bitcoin va-t-il monter ? »)
 LAMPORTS = 1_000_000_000
 WALLET = r"[1-9A-HJ-NP-Za-km-z]{32,44}"
 
@@ -279,6 +280,8 @@ def analyser_tx(tx, wallet):
     i = next((k for k, c in enumerate(comptes) if c["pubkey"] == wallet), None)
     if i is None or not comptes[i].get("signer"):
         return None  # un tiers peut envoyer des tokens au wallet pour piéger les copieurs
+    if any(c["pubkey"] == PARIS for c in comptes):
+        return None  # un pari n'est pas un coin : il ne se revend pas, il se gagne ou se perd
 
     lamports = meta["postBalances"][i] - meta["preBalances"][i]
     if i == 0:
