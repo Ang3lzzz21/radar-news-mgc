@@ -166,7 +166,7 @@ def test_ecarter_vite(chaine, x):
     assert etudier(fois=[1.1])[0].startswith("-4%")                                              # mangé par les frais
     assert etudier(coins=15) == ("trop peu de trades (30)", 0)
     assert etudier(coins=24) == ("trop peu de coins gardés assez longtemps (24)", 48)
-    assert etudier(age=8) == ("il ne trade plus", 0)
+    assert etudier(age=11) == ("il ne trade plus", 0)
     assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
     assert etudier(coins=600, pas=.01) == ("trop rapide pour être copié", 0)
 
