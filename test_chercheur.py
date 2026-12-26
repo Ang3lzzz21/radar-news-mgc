@@ -10,7 +10,8 @@ import copieur as c
 from test_copieur import USDC, WSOL
 
 JOUR = 86400
-BON, NUL = "B" * 44, "N" * 44
+BON, NUL, ECHANGE = "B" * 44, "N" * 44, "E" * 44  # deux wallets, et un compte d'échange
+
 
 
 class Chaine:
@@ -27,6 +28,7 @@ class Chaine:
         self.vite, self.achats = 0, {}                  # un coin sur tant est monté trop vite ; heure de chaque achat
         self.petits = 0                                 # un coin sur tant est acheté à sa naissance, sur pump.fun
         self.voisins = {}                               # {coin: (trades avant l'achat d'un trader suivi, trades après)}
+        self.envois = []                                # transactions du compte d'échange ECHANGE
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
@@ -110,6 +112,14 @@ class Chaine:
             liste += [{"signature": f"bruit {wallet[0]} {i} {k}", "err": None, "blockTime": heure} for k in range(self.bruit)]
         return liste
 
+    def envoi(self, wallet, sol, jours):
+        """Il y a tant de jours, ce wallet a envoyé tant de SOL au compte d'échange."""
+        s, heure, bouge = f"envoi {len(self.envois)}", time.time() - jours * JOUR, round(sol * 10**9)
+        self.envois.append({"signature": s, "err": None, "blockTime": heure})
+        self.txs[s] = {"blockTime": heure, "transaction": {"message": {"accountKeys": [
+            {"pubkey": k} for k in ("payeur", wallet, ECHANGE)]}},
+            "meta": {"preBalances": [10**9, 10**12, 5], "postBalances": [10**9 - 5000, 10**12 - bouge, 5 + bouge]}}
+
     def rpc(self, methode, sujet, options, *_, delai=10, patience=()):
         assert delai == c.ARCHIVES                      # il fouille de vieux trades : c'est parfois très long
         assert min(patience) >= 10                      # Solana demande dix secondes quand il est débordé
@@ -131,6 +141,9 @@ class Chaine:
         assert methode == "getSignaturesForAddress"
         if sujet == h.PAYEUR:
             return self.fomo
+        if sujet == ECHANGE:
+            lus = [s["signature"] for s in self.envois].index(options["until"]) + 1 if "until" in options else 0
+            return self.envois[lus:][::-1]
         if sujet[7:] in self.voisins:                   # le plus récent d'abord, comme Solana
             avant, apres = self.voisins[sujet[7:]]
             if "until" not in options:
@@ -523,6 +536,46 @@ def test_doubles(x):
     assert autour(J=[60, 40, 90, 70, 80], A=[61, 40, 95, 70, 79]) == "JA"
     x.e["vus"][autre[:12]] = time.time() / JOUR         # A est étudié : son jumeau n'apporterait rien de plus
     assert autour(J=[60, 40, 90, 70, 80], A=[61, 40, 95, 70, 79]) == "" and jumeau not in x.e["vus"]
+
+
+def test_change_de_wallet(chaine, x, capsys):
+    """Un trader suivi s'est tu : le wallet qui envoie son argent au même endroit et achète encore prend la suite."""
+    lui, heure = "L" * 44, time.time() - 7 * JOUR
+    fiche = {"wallet": lui, "nom": "Lui", "resultat": "+18% par copie, à 8% près (159 coins)", "souple": True, "echange": ECHANGE}
+    muets = []
+    x.silencieux = lambda: muets
+    chaine.envoi(lui, 3, 30)
+    chaine.envoi(BON, 2, 20)
+    chaine.envoi("P" * 44, .01, 20)                     # une publicité
+    chaine.fois = [.5]
+    assert x.suite() is None and chaine.demandes == []  # il trade encore : rien à lire
+    muets.append((fiche, heure, {lui}))
+    assert x.suite() is None and "autre wallet de Lui : -5" in capsys.readouterr().out  # BON achète, mais il perd
+    assert list(x.e["echanges"][ECHANGE]["envois"]) == [lui, BON] and x.e["vus"] == {}
+    lectures = len(chaine.demandes)
+    chaine.fois = [2.0]
+    assert x.suite() is None and len(chaine.demandes) == lectures  # pas deux fois en six heures
+    chaine.avance += h.SUITE_H * 3600
+    x.sauver()
+    x = h.Chercheur(x.fichier, silencieux=lambda: muets)
+    chaine.pannes = ["panne"] + [None] * 9999
+    x.echecs, chaine.fomo = {}, [{"signature": "f", "err": None}]
+    suite = {**fiche, "wallet": BON, "nom": f"{c.court(BON)}, suite de Lui"}
+    trouvee = x.tour()
+    assert trouvee.pop("depuis") == pytest.approx(time.time(), abs=9) and trouvee == suite
+    assert "envoi 1" not in chaine.lus[-90:]            # les envois déjà lus ne sont pas relus
+
+    def cherche(coins=40, envoi=20, connus=(), **autres):
+        """La même recherche, avec d'autres données."""
+        x.e["echanges"].clear()
+        chaine.coins, chaine.envois = coins, []
+        chaine.envoi(BON, 2, envoi)
+        muets[0] = {**fiche, **autres}, heure, {lui, *connus}
+        return (x.suite() or {}).get("nom")
+    assert cherche(nom="Toto, suite de Lui") == f"{c.court(BON)}, suite de Lui"
+    assert cherche(coins=12) == f"{c.court(BON)}, suite de Lui"   # tout neuf : ses quelques coins ne disent rien
+    assert cherche(envoi=2) is None                     # plus aucun achat depuis son envoi : lui aussi a servi
+    assert cherche(connus=[BON]) is None                # on le suit déjà
 
 
 def test_prometteur(chaine, x, capsys):

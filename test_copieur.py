@@ -781,15 +781,15 @@ def test_choisir_traders(bot, monkeypatch):
     copies("A", 60, -4)
     assert len(tour()) == 1 and noms() == ["W"]
     e["trouves"] += [trouve("D", 9, 15), trouve("E", 9, 13)]
-    e["reperes"] = {"E" * 44: {"signature": "s", "heure": time.time() - 9 * jour}, "Z" * 44: {"heure": 0}}
+    e["reperes"] = {"E" * 44: {"signature": "s", "trade": time.time() - 9 * jour}, "Z" * 44: {"trade": 0}}
     tour()
     assert noms() == ["E", "W"] and list(e["reperes"]) == ["E" * 44]
     e["trouves"][0]["depuis"] -= 15 * jour
     assert not tour()                                   # son dernier trade a neuf jours
-    e["reperes"]["E" * 44]["heure"] -= 6 * jour
+    e["reperes"]["E" * 44]["trade"] -= 6 * jour
     assert len(tour()) == 1 and noms() == ["W"]         # il ne trade plus
     e["trouves"] += [trouve("F", 9, 29, essai=True)]
-    e["reperes"]["F" * 44] = {"signature": "s", "heure": time.time()}
+    e["reperes"]["F" * 44] = {"signature": "s", "trade": time.time()}
     copies("F", 4, 1.0)
     assert len(tour()) == 1 and noms() == ["F", "W"]
     e["trouves"][0]["depuis"] -= 2 * jour
@@ -828,7 +828,7 @@ def test_les_meilleurs_places(bot, monkeypatch):
     assert noms() == "AW" and bot.p.nom("B" * 44) == "B"  # A, qui attendait, a maintenant plus de chances que lui
     assert [t["essai"] for t in e["trouves"]] == [True, False]
 
-    e["reperes"]["W" * 44] = {"signature": "s", "heure": time.time() - 15 * 86400}
+    e["reperes"]["W" * 44] = {"signature": "s", "heure": time.time(), "trade": time.time() - 15 * 86400}
     assert noms() == "AW"                               # tout juste démarré : on ne sait pas s'il dort
     bot.depart = 0
     assert noms() == "AM" and noms() == "AM" and e["endormis"] == ["W" * 44]
@@ -837,6 +837,58 @@ def test_les_meilleurs_places(bot, monkeypatch):
     c.TRADERS.write_text(json.dumps({**json.loads(liste), "date": time.time()}))
     bot.p.sauver()
     assert c.Portefeuille(bot.p.fichier).e["endormis"] == []  # une nouvelle liste : il a été revérifié
+
+
+def test_trader_silencieux(bot, monkeypatch):
+    """Un trader qui s'arrête reçoit encore des publicités : il laisse quand même sa place, à son nouveau wallet."""
+    e, fiche, jour = bot.p.e, bot.p.e["selection"]["traders"][0], 86400
+    chaine, vieux = Chaine(monkeypatch), time.time() - 15 * jour
+    chaine.ajouter("VIEUX", tx(**ACHAT))
+    asyncio.run(bot.rattraper(W))
+    repere = e["reperes"][W]
+    assert repere["trade"] > time.time() - 60           # on vient de le choisir
+    repere.update(heure=vieux, trade=vieux)
+    for n in range(c.RELECTURE_MAX + 1):
+        chaine.ajouter(f"PUB {n}", tx(sol=0, avant=5, apres=5))
+    asyncio.run(bot.rattraper(W))
+    assert repere["heure"] > vieux + jour and repere["trade"] == vieux
+    assert bot.silencieux() == []                       # on ne connaît pas son compte d'échange
+    fiche["echange"] = "E" * 44
+    assert bot.silencieux() == [(fiche, vieux, {W})]
+    e["reperes"] = {}
+    assert bot.silencieux() == []                       # pas encore suivi : on ne sait rien
+    e["reperes"] = {W: repere}
+    chaine.ajouter("ACHAT", tx(**ACHAT))
+    asyncio.run(bot.rattraper(W))
+    assert repere["trade"] == chaine.txs["ACHAT"]["blockTime"] and bot.silencieux() == []  # le revoilà
+    repere["trade"] = vieux
+
+    suite = {**fiche, "wallet": X, "nom": "Suite", "depuis": time.time()}
+    fiches = iter([suite, {**suite, "nom": "Encore"}])  # la recherche le trouve, puis en sait plus sur lui
+
+    def tour():
+        try:
+            return next(fiches)
+        except StopIteration:
+            raise KeyboardInterrupt from None
+    bot.chercheur = types.SimpleNamespace(tour=tour, e={"etudies": 1, "espoirs": {}})
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(bot.boucle_recherche())
+    assert [t["nom"] for t in e["trouves"]] == ["Encore"] and bot.silencieux() == []  # la même personne trade encore
+    bot.depart = 0
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {X} and e["endormis"] == [W]
+    e["trouves"][0]["depuis"] -= 6 * jour
+    e["reperes"][X] = {"signature": "", "heure": time.time(), "trade": time.time() - 5 * jour}
+    (derniere, heure, wallets), = bot.silencieux()      # il se tait à son tour
+    assert (derniere["wallet"], heure, wallets) == (X, e["reperes"][X]["trade"], {W, X})
+    e["traders"][X] = {"copies": c.ESSAI_TRADER, "gagnantes": 0, "gain": -.1, "parts": -9., "carres": 9.}
+    e["trouves"].clear()                                # le second a raté son essai : on en cherche un troisième
+    (derniere, heure, wallets), = bot.silencieux()
+    assert (derniere, wallets) == (fiche, {W, X}) and heure == pytest.approx(time.time() - c.SOMMEIL_J * jour, abs=9)
+    e["reperes"] = {X: {"signature": "", "heure": 5}}   # noté par une version plus ancienne du bot
+    bot.p.sauver()
+    assert c.Portefeuille(bot.p.fichier).e["reperes"][X]["trade"] == 5
 
 
 def test_pas_tous_sur_les_memes_coins(bot, monkeypatch):

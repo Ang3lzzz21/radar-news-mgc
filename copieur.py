@@ -447,6 +447,8 @@ class Portefeuille:
         for s in [*self.e["traders"].values(), *self.e["reel"]["traders"].values()]:
             s.setdefault("parts", s["gain"] / MISE)
             s.setdefault("carres", s["parts"] ** 2)
+        for r in self.e["reperes"].values():
+            r.setdefault("trade", r["heure"])
         liste = json.loads(TRADERS.read_text(encoding="utf-8"))
         if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
             self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]}, endormis=[])
@@ -740,14 +742,30 @@ class Copieur:
             elif self.chercheur and wallet in self.traders:
                 self.chercheur.noter_achat(wallet, ordre["mint"], signature, self.p.souple(wallet))
             repere = self.repere(wallet)
-            repere.update(bloc=max(bloc, dernier), faits=[*repere.get("faits", []), signature][-100:])
+            repere.update(bloc=max(bloc, dernier), faits=[*repere.get("faits", []), signature][-100:],
+                          trade=max(repere.get("trade", 0), tx.get("blockTime") or 0))
             self.p.sauver()
             return "ordre"
 
     def repere(self, wallet):
         """Jusqu'où ses trades sont traités. Tout ce qui précède `signature` est réglé ; `faits` contient ceux qu'on
-        a déjà traités depuis, et `bloc` le plus récent. D'un trader tout juste choisi, on ne copie que la suite."""
-        return self.p.e["reperes"].setdefault(wallet, {"signature": "", "heure": time.time()})
+        a déjà traités depuis, et `bloc` le plus récent. D'un trader tout juste choisi, on ne copie que la suite.
+        `trade` : l'heure de son dernier trade. Un wallet reçoit aussi des publicités, même s'il ne sert plus."""
+        return self.p.e["reperes"].setdefault(wallet, {"signature": "", "heure": time.time(), "trade": time.time()})
+
+    def silencieux(self):
+        """Ceux qui ne tradent plus, et dont on connaît le compte d'échange : (fiche, heure du dernier trade, wallets).
+        Une même personne peut en avoir plusieurs : elle se tait quand ils se taisent tous."""
+        e, personnes = self.p.e, {}
+        for t in e["selection"]["traders"] + e["trouves"]:
+            if t.get("echange"):
+                # On ne suit plus celui qui dort, mais on cherche toujours : la personne peut revenir bien plus tard.
+                heure = max(t.get("depuis", 0), e["reperes"].get(t["wallet"], {}).get("trade", 0),
+                            time.time() - SOMMEIL_J * 86400 if t["wallet"] in e.get("endormis", []) else 0)
+                personnes.setdefault(t["echange"], []).append((heure, t))
+        derniers = [(*max(p, key=lambda x: x[0]), {t["wallet"] for _, t in p}) for p in personnes.values()]
+        return [(t, heure, wallets | self.p.ecartes()) for heure, t, wallets in derniers
+                if 0 < heure < time.time() - chercheur.SILENCE_J * 86400]
 
     def avancer(self, wallet, liste):
         """Toutes les transactions de `liste` (la plus récente d'abord) sont réglées, et celles d'avant aussi."""
@@ -1209,7 +1227,7 @@ class Copieur:
 
         def dort(w, depuis=0):
             """Plus un seul trade depuis longtemps. Au démarrage, on l'ignore encore : il a pu trader pendant l'arrêt."""
-            dernier = max(depuis, e["reperes"].get(w, {}).get("heure", 0))
+            dernier = max(depuis, e["reperes"].get(w, {}).get("trade", 0))
             return bool(dernier) and time.time() - self.depart > 3600 and time.time() - dernier > SOMMEIL_J * 86400
 
         def garde(t):
@@ -1303,8 +1321,8 @@ class Copieur:
                 print(f"Recherche en pause : {e}", flush=True)
                 await asyncio.sleep(300)
                 continue
-            if fiche and fiche["wallet"] not in {t["wallet"] for t in self.p.e["trouves"]}:
-                self.p.e["trouves"].append(fiche)  # essayé dès qu'une place se libère
+            if fiche:  # essayé dès qu'une place se libère
+                self.p.e["trouves"] = [t for t in self.p.e["trouves"] if t["wallet"] != fiche["wallet"]] + [fiche]
                 self.p.sauver()
 
     async def boucle_traders(self):
@@ -1406,6 +1424,7 @@ class Copieur:
             self.wallet = await asyncio.to_thread(argent.Wallet, CLE)
         self.chercheur = chercheur.Chercheur(
             ETAT.with_name("recherche.json"), occupe=lambda: self.ordres or time.time() < self.priorite,
+            silencieux=self.silencieux,
             suivis=lambda: self.traders | {t["wallet"] for t in self.p.e["selection"]["traders"] + self.p.e["trouves"]})
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (

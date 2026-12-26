@@ -1,11 +1,12 @@
 {
- "date": 1798313224,
+ "date": 1798315741,
  "marche": [
   {
    "wallet": "xGCX8xZsb85xxUJmFPVB5oj82H8pqqjZJ9XtBsPXmkg",
    "nom": "xGCX…Xmkg",
    "resultat": "+18% par copie, à 8% près (159 coins, très risqués)",
-   "souple": true
+   "souple": true,
+   "echange": "CXeJwEbDeTY7JmeXAiHvHMsByqYBCie3UPNsXaVRc2wf"
   },
   {
    "wallet": "Dgv3f8gjQQr2pUGrVrzzJRh57zdvwKuu8QPVoFSttJKT",
@@ -22,7 +23,8 @@
    "wallet": "6K9gA4RfposwQxaTMcUbUhNKhr23h5b1gMvCdwhaEUDu",
    "nom": "6K9g…EUDu",
    "resultat": "+24% par copie, à 19% près (27 coins, très risqués)",
-   "souple": true
+   "souple": true,
+   "echange": "2R2uR7ThsA5KLTH3aeD8FwWQssexNWuvntFDYQifexEd"
   },
   {
    "wallet": "AKzvpsucQqDN7DykPtHWDxREsrnj4yqryxB4peTCjgjZ",
