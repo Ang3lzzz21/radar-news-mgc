@@ -20,7 +20,7 @@ class Chaine:
         self.lus, self.demandes, self.pannes, self.pauses = [], [], [], []
         self.fois, self.apres, self.sortie, self.coins, self.delai = [2.0], [1.0], 1.0, 40, 3600
         self.createur, self.invendus, self.actuel, self.liquidite, self.bruit, self.age = "x", 0, 9.0, 1e6, 0, 3
-        self.txs, self.fomo, self.monnaie, self.pas = {}, [], USDC, 1
+        self.txs, self.fomo, self.monnaie, self.pas, self.mise = {}, [], USDC, 1, 100
         self.offre, self.offres_lues, self.inconnu = [20_000], [], ""  # chaque coin s'achète 1 $ : 20 000 $ en tout
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
@@ -66,8 +66,9 @@ class Chaine:
             mint, heure, bloc, fois = f"T{i:03}" + "y" * 40, debut + i * JOUR * self.pas, 10**6 * (i + 1), self.fois[i % len(self.fois)]
             arrivee = bloc + round(5 / h.BLOC)
             for nom, t, x, dollars, unites, prix, suite in (
-                    ("achat", heure, bloc, 100, 10**8, 1e-6, self.apres[i % len(self.apres)]),
-                    ("vente", heure + self.delai, bloc + 5000, -100 * fois, -10**8, 1e-6 * fois, self.sortie)):
+                    ("achat", heure, bloc, self.mise, self.mise * 10**6, 1e-6, self.apres[i % len(self.apres)]),
+                    ("vente", heure + self.delai, bloc + 5000, -self.mise * fois, -self.mise * 10**6, 1e-6 * fois,
+                     self.sortie)):
                 if nom == "vente" and i < self.invendus:
                     continue
                 s = f"{wallet[0]} {nom} {i}"
@@ -210,6 +211,13 @@ def test_gros_coins(chaine, x):
     chaine.inconnu = "T041" + "y" * 40                  # sans information, on le garde
     assert h.Chercheur(x.fichier).etudier(BON)[1].endswith("(41 coins)")
     assert max(chaine.offres_lues) <= 100
+
+
+def test_petites_mises(chaine, x):
+    chaine.mise = 40
+    assert x.etudier(BON)[:2] == (False, "il mise trop peu (40 $ par achat)") and len(chaine.lus) == 20
+    chaine.mise = 60
+    assert x.etudier(BON)[0]
 
 
 def test_coins_non_vendus(chaine, x):

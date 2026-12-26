@@ -25,6 +25,7 @@ PATIENCE = 3600          # secondes : les archives de Solana tombent parfois en 
 TIRAGE = 25              # trades lus à chaque tirage
 FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
 MISE_MIN = 100           # dollars dans ce trade : sur 91 traders relus, les 11 bons misaient tous plus de 87 $ en moyenne
+MISE_MOYENNE_MIN = 50    # dollars par achat : en dessous, aucun des 22 traders relus n'était bon
 SIGNATURES_MIN = 40
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
 INACTIF_J = 7            # jours sans trader
@@ -257,6 +258,9 @@ class Chercheur:
                 return False, "la plupart de ses transactions ne sont pas des trades de coins", 0
             if n % 10 or not etapes:
                 continue
+            achats = [t["dollars"] for t in trades if t["sens"] == "achat"]
+            if len(achats) >= 8 and statistics.mean(achats) < MISE_MOYENNE_MIN:
+                return False, f"il mise trop peu ({statistics.mean(achats):.0f} $ par achat)", 0
             positions = self.copiables(trades)
             if n >= 150 and len(positions) / n * len(signatures) < 0.7 * COINS_MIN:
                 return False, "il trade toujours les mêmes coins, ou les revend trop vite", 0
