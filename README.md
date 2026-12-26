@@ -122,7 +122,7 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 |---|---|---|
 | Copie le trader après | 2 à 4 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
-| Traders copiés au départ | sept, tous à l'essai | miloshquant |
+| Traders copiés au départ | huit, tous à l'essai | miloshquant |
 | Achats au départ | environ 4 par jour | environ 1 par semaine |
 | Cherche d'autres traders tout seul | oui, jour et nuit | non |
 | Vrai argent | possible sur le petit serveur, quand un trader a réussi son essai | non |
@@ -131,12 +131,13 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 ### Qui il suit
 
-Plus de 9 000 wallets ont été passés au crible, et une cinquantaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les sept plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté, avec 3 % de frais par ordre et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades :
+Plus de 9 000 wallets ont été passés au crible, et une cinquantaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les huit plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté, avec 3 % de frais par ordre et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades :
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes |
 |---|---|---|---|
 | miloshquant | 58 | +48 % (entre +12 % et +84 %) | 45 % |
 | AKzv…jgjZ | 40 | +30 % (entre +10 % et +50 %) | 70 % |
+| 6K9g…EUDu | 27 | +24 % (entre +4 % et +44 %) | 70 % |
 | GMEs…Q6f6 | 109 | +16 % (entre −2 % et +34 %) | 35 % |
 | 6fx9…KXeb | 29 | +86 % (entre +2 % et +170 %) | 41 % |
 | CGK8…EQDH | 33 | +22 % (entre −4 % et +48 %) | 39 % |
