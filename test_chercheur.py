@@ -189,15 +189,21 @@ def test_trader_lent(chaine, x):
     assert attendu[0]
     chaine.pas, chaine.bruit = 3, 60                    # les 1 000 dernières transactions ne couvrent que 16 coins
     chaine.lus.clear()
-    assert x.etudier(BON) == attendu and len(chaine.lus) == 80 + h.SONDAGE[0]
+    assert x.etudier(BON) == attendu and len(chaine.lus) == 80 + h.SONDAGE[1]
 
 
 def test_payer_en_sol(chaine, x):
     chaine.monnaie, chaine.bruit = WSOL, 2
     for chaine.virements in 0, 100:                     # il a parfois des dollars, sans s'en servir pour trader
         chaine.lus.clear()
-        assert x.etudier(BON)[1] == "+88% par copie, à 0% près (40 coins)" and len(chaine.lus) <= 40 * 4 + h.SONDAGE[0]
-    chaine.bruit = 20                                   # presque que des publicités : on n'y voit rien
+        assert x.etudier(BON)[1] == "+88% par copie, à 0% près (40 coins)"
+        assert len(chaine.lus) <= 40 * 4 + (h.SONDAGE[0] if chaine.virements else 0)
+    chaine.bruit, chaine.virements = 8, 100             # un trade sur cinq : le deuxième se fait parfois attendre
+    assert x.etudier(BON)[0]
+    chaine.virements = 30                               # trop peu de dollars pour y trouver des trades : inutile d'essayer
+    chaine.lus.clear()
+    assert x.etudier(BON)[0] and len(chaine.lus) == 40 * 10
+    chaine.bruit, chaine.virements = 20, 100            # presque que des publicités : on n'y voit rien
     assert not x.etudier(BON)[0]
     chaine.virements = 0
     assert x.etudier(NUL)[0] is False

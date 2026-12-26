@@ -30,7 +30,7 @@ SIGNATURES_MIN = 40
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
 INACTIF_J = 10           # jours sans trader : les plus lents achètent un ou deux coins par semaine
 RECENT_J = 2             # un coin acheté depuis moins longtemps ne dit encore rien, vendu ou non
-SONDAGE = 10, 2          # transactions sans dollars essayées : à partir de 2 trades, il ne paie pas qu'en dollars
+SONDAGE = 20, 10, 2      # transactions sans dollars essayées, 10 s'il n'y a aucun trade : à 2, il ne paie pas qu'en dollars
 RECENTES_MAX = 30        # au-delà, les transactions trop récentes pour compter sont lues en dernier
 # Après tant de coins, on continue seulement si le gain moyen + tant d'erreurs types est positif. Simulé sur
 # 94 traders : un tiers de lectures en moins, et 84 % des bons traders gardés au lieu de 88 %.
@@ -228,18 +228,25 @@ class Chercheur:
     def mouvements(self, wallet):
         """Ses 1 000 dernières transactions, de la plus récente à la plus ancienne. Dans fomo on paie en dollars : le
         compte en dollars d'un trader ne montre que ses trades, alors que son wallet est plein de publicités et de
-        cadeaux. Un trader lent, qu'on ne reconnaît que sur des mois, passait ainsi inaperçu."""
+        cadeaux. Un trader lent, qu'on ne reconnaît que sur des mois, passait ainsi inaperçu. D'autres paient en SOL."""
         toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
         comptes = self.lire("getTokenAccountsByOwner", wallet, {"mint": c.USDC},
                             {"encoding": "jsonParsed", "commitment": "confirmed"})["value"]
         dollars = max((self.lire("getSignaturesForAddress", a["pubkey"], {"limit": 1000}) for a in comptes),
                       key=len, default=[])
+        if len(dollars) < SIGNATURES_MIN:
+            return toutes
         vues = {s["signature"] for s in dollars}
         autres = [s for s in toutes if s["signature"] not in vues and not s["err"]]
-        if len(autres) > 0.1 * len(toutes):  # paie-t-il aussi autrement, en SOL par exemple ?
-            essais = (self.transaction(s["signature"]) for s in autres[::len(autres) // SONDAGE[0] + 1])
-            if sum(bool(tx and self.trade(tx, wallet)) for tx in essais) >= SONDAGE[1]:
-                return toutes
+        if len(autres) > 0.1 * len(toutes):  # paie-t-il aussi en SOL ?
+            trades = 0
+            for n, s in enumerate(autres[::len(autres) // SONDAGE[0] + 1], 1):
+                tx = self.transaction(s["signature"])
+                trades += bool(tx and self.trade(tx, wallet))
+                if trades == SONDAGE[2]:
+                    return toutes
+                if n >= SONDAGE[1] and not trades:
+                    break
         return dollars
 
     def etudier(self, wallet):
