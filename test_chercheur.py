@@ -178,7 +178,7 @@ def test_ecarter_vite(chaine, x):
     assert etudier(fois=[.9]) == ("-22% par copie, à 0% près (10 coins)", 20)
     assert etudier(fois=[1.5] * 28 + [.9] * 12) == ("-22% par copie, à 0% près (10 coins)", 20)  # il ne gagne plus
     assert etudier(fois=[.6] * 20 + [2.5] * 20)[0].startswith("+35% par copie")                  # une bonne période
-    assert etudier(fois=[1.2] * 39 + [90.0])[0].startswith("+29% par copie")                     # un coup de chance
+    assert etudier(fois=[1.1] * 39 + [90.0])[0].startswith("+1% par copie")                      # un coup de chance
     assert etudier(fois=[1.1])[0].startswith("-4%")                                              # mangé par les frais
     assert etudier(coins=15) == ("trop peu de trades (30)", 0)
     assert etudier(coins=24) == ("trop peu de coins gardés assez longtemps (24)", 48)
@@ -195,8 +195,8 @@ def test_abandon(chaine, x):
     chaine.coins = 170
     assert coins_lus(2.0) == 170 and coins_lus(.9) == 10
     assert coins_lus(.35, .35, .35, 3.2) == 40          # un coin sur quatre triple : il perd un peu
-    assert coins_lus(.35, .35, .35, 3.8) == 80          # il gagne trop peu
-    assert coins_lus(.35, .35, .35, 5.0) == 170
+    assert coins_lus(.4, .4, .4, 3.4) == 80             # il gagne trop peu
+    assert coins_lus(.6, .6, .6, 3.4) == 170
 
 
 def test_trader_lent(chaine, x):
@@ -285,13 +285,14 @@ def test_coins_non_vendus(chaine, x):
 
 def test_coins_gardes_longtemps(chaine, x):
     """Le bot revend tout au bout de 30 jours : ce que le trader gagne après ne compte pas, ce qu'il perd si."""
-    def gain(jours, *ventes, actuel=5.0):               # ventes : (jours après l'achat, part vendue, fois le prix d'achat)
+    def gain(jours, *ventes, actuel=3.0):               # ventes : (jours après l'achat, part vendue, fois le prix d'achat)
         chaine.actuel, debut = actuel, time.time() - jours * JOUR
         ventes = [(debut + j * JOUR, part, 1e-6 * fois) for j, part, fois in ventes]
         return round(x.gains([{"mint": "T001" + "y" * 40, "debut": debut, "prix": 1e-6, "ventes": ventes,
                                "fin": ventes[-1][0] if ventes and ventes[-1][1] == 1 else None}])[0], 2)
-    assert gain(60, (29, 1, 5.0)) == gain(20) == 3.35
-    assert gain(60, (31, 1, 5.0)) == gain(60) == gain(20, actuel=1.0) == -.13
+    assert gain(60, (29, 1, 3.0)) == gain(20) == 1.61
+    assert gain(60, (31, 1, 3.0)) == gain(60) == gain(20, actuel=1.0) == -.13
+    assert gain(60, (29, 1, 5.0)) == gain(20, actuel=5.0) == 2                 # vendu dès que la copie vaut trois fois sa mise
     assert gain(60, (31, 1, .5)) == gain(60, actuel=.5) == gain(20, actuel=.5)
     assert gain(60, (10, .5, 3.0), (31, 1, 5.0)) == gain(60, (10, .5, 3.0)) == gain(20, actuel=2.0)
 

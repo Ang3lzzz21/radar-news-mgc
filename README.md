@@ -122,7 +122,7 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 |---|---|---|
 | Copie le trader après | 2 à 4 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
-| Traders copiés au départ | huit, tous à l'essai | miloshquant |
+| Traders copiés au départ | neuf, tous à l'essai | miloshquant |
 | Achats au départ | environ 4 par jour | environ 1 par semaine |
 | Cherche d'autres traders tout seul | oui, jour et nuit | non |
 | Vrai argent | possible sur le petit serveur, quand un trader a réussi son essai | non |
@@ -131,27 +131,28 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 ### Qui il suit
 
-Plus de 9 000 wallets ont été passés au crible, et une cinquantaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les huit plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté, avec 3 % de frais par ordre et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades :
+Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les neuf plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes |
 |---|---|---|---|
-| miloshquant | 58 | +48 % (entre +12 % et +84 %) | 45 % |
-| AKzv…jgjZ | 40 | +30 % (entre +10 % et +50 %) | 70 % |
-| 6K9g…EUDu | 27 | +24 % (entre +4 % et +44 %) | 70 % |
-| GMEs…Q6f6 | 109 | +16 % (entre −2 % et +34 %) | 35 % |
-| 6fx9…KXeb | 29 | +86 % (entre +2 % et +170 %) | 41 % |
-| CGK8…EQDH | 33 | +22 % (entre −4 % et +48 %) | 39 % |
-| AloneEarly | 36 | +23 % (entre −3 % et +49 %) | 50 % |
-| 9phe…5vZh | 47 | +34 % (entre −12 % et +80 %) | 34 % |
+| miloshquant | 55 | +27 % (entre +9 % et +45 %) | 45 % |
+| 6K9g…EUDu | 27 | +24 % (entre +5 % et +43 %) | 70 % |
+| AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | 61 % |
+| 6fx9…KXeb | 30 | +18 % (entre −11 % et +47 %) | 40 % |
+| AloneEarly | 36 | +15 % (entre −4 % et +34 %) | 50 % |
+| CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | 34 % |
+| 9phe…5vZh | 41 | +12 % (entre −14 % et +38 %) | 37 % |
+| GMEs…Q6f6 | 110 | +6 % (entre −8 % et +19 %) | 35 % |
+| ALxK…yK19 | 125 | +4 % (entre −3 % et +11 %) | 42 % |
 
 **Ces chiffres sont trop beaux.** En choisissant les meilleurs parmi des milliers, on choisit aussi les plus chanceux. Pour mesurer cette chance, 457 wallets prometteurs ont été rejugés sur d'anciens trades qui n'avaient pas servi à les choisir (80 000 copies, en supposant qu'on achète 5 % plus cher qu'eux et qu'on revend 3 % moins cher) :
 
 | | Gain moyen par copie |
 |---|---|
 | Tous ces wallets | −16 % |
-| Juste après 20 copies à +10 % ou plus, sans coup de chance isolé | −3 %, à 5 % près |
+| Les 60 copies qui suivent un essai réussi (20 copies à +10 % ou plus, sans coup de chance isolé) | −8 %, à 3 % près |
 
-L'essai écarte donc les mauvais traders, mais ceux qui le réussissent sont à peu près à zéro. Rien ne prouve pour l'instant qu'on gagne de l'argent en les copiant.
+L'essai écarte donc les plus mauvais traders, mais il ne suffit pas : en moyenne, ceux qui le réussissent ne gagnent pas encore. Rien ne prouve pour l'instant qu'on gagne de l'argent en les copiant.
 
 Attention à AKzv…jgjZ : quelques wallets détiennent au départ la moitié de ses coins, qui finissent presque tous à zéro. Pour lui seul, le copieur accepte cette concentration.
 
@@ -167,15 +168,15 @@ Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : t
 
 1. Il étudie un trader après l'autre : d'abord près de 200 traders prometteurs à qui il manque des preuves (`listes/candidats.txt`), en un à deux jours, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte.
 2. Il en garde un seulement si sa copie aurait nettement rapporté sur ses anciens coins, aux vrais prix cinq secondes après ses derniers trades. S'il est prometteur mais que les preuves manquent, il le revoit dix jours plus tard.
-3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, et pas grâce à un seul coup de chance, il peut être copié avec du vrai argent : c'est bon signe, pas une garantie. Après 15 copies sans gain, il est écarté.
+3. Il l'essaie ensuite **en argent fictif**, dix traders suivis au plus. Après 20 copies à +10 % ou plus en moyenne, et pas grâce à un seul coup de chance, il peut être copié avec du vrai argent : c'est bon signe, pas une garantie, et la suite est souvent moins bonne que l'essai. Après 15 copies sans gain, il est écarté.
 
 Les traders copiables sont rares : environ un sur mille. Il peut donc se passer des jours, parfois des semaines, entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
 
 ### Fonctionnement
 
-- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 2 500 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible, et pas « monté trop vite »).
+- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si c'est son premier achat de ce coin (en racheter rapporte moins), s'il garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 2 500 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible, et pas « monté trop vite »).
 - **Coin monté trop vite** : il a quitté sa plateforme de lancement pour le grand marché dans son premier quart d'heure, et on l'achèterait pendant ce quart d'heure. Le bot le refuse, même si le trader l'achète : sur 3 490 copies relues, ceux-là perdent deux fois plus que les autres (-30 % contre -15 %), et deux sur cinq n'ont jamais été revendus.
-- **Vente** : quand il vend, et dans la même proportion. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
+- **Vente** : quand il vend, et dans la même proportion. Dès qu'une copie vaut trois fois sa mise, le bot vend tout sans l'attendre : sur 3 521 copies arrivées là, attendre le trader rapportait un tiers de moins en moyenne. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
 - **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose.
 
 ### Vrai argent

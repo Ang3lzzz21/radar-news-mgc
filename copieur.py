@@ -84,6 +84,8 @@ CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gro
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
 JEUNE = 900              # secondes : un coin déjà sur le grand marché à cet âge est monté trop vite
 DUREE_MAX_J = reglage("COPIEUR_DUREE_MAX_J", 30.0)    # jours : au-delà, on vend même s'il garde
+GAIN_MAX = 3             # une copie qui vaut autant de fois sa mise est vendue, sans attendre le trader : sur 3 500
+                         # copies arrivées là, attendre n'en laissait que 2,5 en moyenne, à toutes les périodes
 RETARD_MAX = reglage("COPIEUR_RETARD_MAX", 90.0)      # minutes après le trader
 HAUSSE_MAX = reglage("COPIEUR_HAUSSE_MAX", 0.15)      # prix 15 % au-dessus du sien : trop tard
 
@@ -253,15 +255,19 @@ def lire_positions(trades):
 
 def gain_copie(p, actuel=0.0, hausse=ECART_ACHAT, baisse=ECART_VENTE):
     """Gain (0.1 = +10 %) si on achète `hausse` plus cher que lui, puis qu'on vend chaque fois la
-    même part que lui, `baisse` moins cher. `actuel` : prix d'aujourd'hui, s'il n'a pas tout vendu."""
+    même part que lui, `baisse` moins cher. `actuel` : prix d'aujourd'hui, s'il n'a pas tout vendu.
+    Comme le bot, on vend tout si la copie vaut GAIN_MAX fois sa mise."""
+    frais = (1 - COUT_ORDRE) / (1 + COUT_ORDRE) * (1 - baisse) / (1 + hausse)
     garde, recu = 1.0, 0.0
     for _, part, prix in p["ventes"]:
-        recu += garde * part * min(60, prix / p["prix"])  # au-delà de 60 fois : prix aberrant
+        valeur = prix / p["prix"] * frais
+        if valeur >= GAIN_MAX:
+            return recu + garde * GAIN_MAX - 1
+        recu += garde * part * valeur
         garde *= 1 - part
     if p["fin"] is None:
-        recu += garde * min(60, actuel / p["prix"])
-    frais = (1 - COUT_ORDRE) / (1 + COUT_ORDRE)
-    return min(10, recu * (1 - baisse) / (1 + hausse) * frais - 1)
+        recu += garde * min(GAIN_MAX, actuel / p["prix"] * frais)
+    return recu - 1
 
 
 def par_paquets(chemin, champ, mints, taille):
@@ -775,6 +781,9 @@ class Copieur:
             raison = self.p.refus_achat(mint, reel)
             if retard > RETARD_MAX * 60:
                 raison = f"trop tard ({duree(retard)})"
+            # Copier un ajout rapporte moins qu'un premier achat, et on a peut-être déjà vendu ce coin au plus haut.
+            if ordre["garde"] > 1.05 * ordre["quantite"]:
+                raison = raison or "il en avait déjà"
             if not raison:
                 try:
                     prix = ordre["prix"] / (await self.prix_sol() if ordre["en_usd"] else 1)
@@ -1064,6 +1073,8 @@ class Copieur:
             p["echecs"] = 0
             if time.time() - p["ouvert"] > DUREE_MAX_J * 86400:
                 await self._vendre(mint, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
+            elif self.valeurs[mint] >= GAIN_MAX * p["cout"]:
+                await self._vendre(mint, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
             elif await self._trader_parti(mint):
                 await self._vendre(mint, 1, "le trader n'a plus ce token")
             else:
@@ -1162,7 +1173,8 @@ class Copieur:
                 f"en moyenne, sur {s['copies']} copies fictives.\n" + (
                     "Je le copie maintenant avec ton argent. /stop pour arrêter."
                     if self.p.e["reel"]["etat"] == "actif" else
-                    "C'est bon signe, pas une garantie. Pour mettre de l'argent, si tu le veux : /argent"))
+                    "C'est bon signe, pas une garantie : la suite est souvent moins bonne que l'essai.\n"
+                    "Pour mettre de l'argent, si tu le veux, commence petit : /argent"))
 
     def annonce_traders(self):
         lignes = []

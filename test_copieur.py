@@ -118,7 +118,11 @@ def test_gain_copie():
     p["ventes"], p["fin"] = [(1, 0.5, 4.0)], None                          # le reste n'est pas vendu
     assert c.gain_copie(p, 6.0, 0, 0) == pytest.approx((1 + 0.5 * 3) * frais - 1)
     assert c.gain_copie(p, 0, 0, 0) == pytest.approx(1 * frais - 1)
-    assert c.gain_copie({"prix": 1e-9, "ventes": [(1, 1.0, 5.0)], "fin": 1}) == 10  # prix aberrant
+    # Comme le bot : tout est vendu dès que la copie vaut trois fois sa mise, même si le trader attend plus haut.
+    assert c.gain_copie({"prix": 1e-9, "ventes": [(1, 1.0, 5.0)], "fin": 1}) == 2
+    assert c.gain_copie(p, 50.0, 0, 0) == pytest.approx(0.5 * 2 * frais + 0.5 * 3 - 1)
+    p["ventes"], p["fin"] = [(1, 0.5, 4.0), (2, 0.5, 20.0), (3, 1.0, 1.0)], 3
+    assert c.gain_copie(p, 0, 0, 0) == pytest.approx(0.5 * 2 * frais + 0.5 * 3 - 1)
 
 
 def test_transaction_relue_si_serveur_sature(monkeypatch):
@@ -273,13 +277,13 @@ def test_pas_de_miettes(bot, monkeypatch):
 
 
 def test_garder_comme_lui(bot, monkeypatch):
-    """Tant qu'il garde, on garde, quel que soit le prix. Sauf après 30 jours, ou si le coin est invendable."""
+    """Tant qu'il garde, on garde, même si le prix s'effondre. Sauf après 30 jours, ou si le coin est invendable."""
     jouer(bot, monkeypatch, tx(**ACHAT))
     depart = bot.p.positions[M]["quantite"]
-    for bot.prix in (100.0, 9000.0):
+    for bot.prix in (100.0, 3000.0):
         surveiller(bot)
         assert bot.p.positions[M]["quantite"] == depart
-    assert "valeur 0.88 SOL" in bot.bilan()             # au prix du moment, pas au prix d'achat
+    assert "valeur 0.29 SOL" in bot.bilan()             # au prix du moment, pas au prix d'achat
     bot.p.positions[M]["ouvert"] -= 31 * 86400
     surveiller(bot)
     assert not bot.p.positions and "30 jours" in bot.messages[-1]
@@ -289,6 +293,23 @@ def test_garder_comme_lui(bot, monkeypatch):
     for _ in range(c.ESSAIS_SANS_ROUTE):
         surveiller(bot)
     assert not bot.p.positions and "perte totale" in bot.messages[-1]
+
+
+def test_prendre_le_gain(bot, monkeypatch, capsys):
+    """Le coin a triplé : on vend sans attendre le trader, et on ne le rachète pas tant qu'il en garde."""
+    jouer(bot, monkeypatch, tx(**ACHAT), tx(1, 10**6, 5 * 10**5))
+    bot.prix = 3000.0
+    surveiller(bot)
+    assert bot.p.positions[M]["cout"] == pytest.approx(.0505)                 # la moitié, vendue avec lui à x1
+    bot.prix = 3200.0
+    surveiller(bot)
+    assert not bot.p.positions and "Raison : il vaut 3 fois ce qu'il a coûté, je prends le gain" in bot.messages[-1]
+    assert bot.p.e["traders"][W]["parts"] == pytest.approx(1.02, abs=.01)     # la moitié à x3,1, l'autre à x1
+    bot.prix = 1000.0
+    jouer(bot, monkeypatch, tx(-1, 5 * 10**5, 15 * 10**5))
+    assert not bot.p.positions and "il en avait déjà" in capsys.readouterr().out
+    jouer(bot, monkeypatch, tx(-1, 10**4, 10**4 + 10**6))                     # il lui en restait des miettes
+    assert M in bot.p.positions
 
 
 def test_vente_ratee_est_reprise(bot, monkeypatch):

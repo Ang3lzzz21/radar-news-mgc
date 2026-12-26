@@ -1,46 +1,51 @@
 {
- "date": 1798284055,
+ "date": 1798286858,
  "marche": [
   {
    "wallet": "5yMeTYYJNyEjV66hMSPMgwWCcntN8JSbBxaxwHcZ2Y3d",
    "nom": "miloshquant",
-   "resultat": "+41% par copie, à 29% près (75 coins)"
-  },
-  {
-   "wallet": "AKzvpsucQqDN7DykPtHWDxREsrnj4yqryxB4peTCjgjZ",
-   "nom": "AKzv…jgjZ",
-   "resultat": "+30% par copie, à 20% près (40 coins, très risqués)",
-   "souple": true
+   "resultat": "+27% par copie, à 18% près (55 coins)"
   },
   {
    "wallet": "6K9gA4RfposwQxaTMcUbUhNKhr23h5b1gMvCdwhaEUDu",
    "nom": "6K9g…EUDu",
-   "resultat": "+24% par copie, à 20% près (27 coins)"
+   "resultat": "+24% par copie, à 19% près (27 coins)"
   },
   {
-   "wallet": "GMEsS8xHu6U5wUoToNED2AciNEuhswvD57DhJ3rdQ6f6",
-   "nom": "GMEs…Q6f6",
-   "resultat": "+16% par copie, à 18% près (104 coins)"
+   "wallet": "AKzvpsucQqDN7DykPtHWDxREsrnj4yqryxB4peTCjgjZ",
+   "nom": "AKzv…jgjZ",
+   "resultat": "+22% par copie, à 18% près (56 coins, très risqués)",
+   "souple": true
   },
   {
    "wallet": "6fx9ytGP9ep1BmTrKzxeXbRw59zbuyES7UZCYeoxKXeb",
    "nom": "6fx9…KXeb",
-   "resultat": "+86% par copie, à 84% près (27 coins)"
-  },
-  {
-   "wallet": "CGK8FJf2eKfpY6HY39R1gTwgZTqCZ8D1BnacZevfEQDH",
-   "nom": "CGK8…EQDH",
-   "resultat": "+22% par copie, à 26% près (24 coins)"
+   "resultat": "+18% par copie, à 29% près (30 coins)"
   },
   {
    "wallet": "3uZ92uFpVQsfjKkx3GdHQMTEuov968Cv5J6d6TU8V4dC",
    "nom": "AloneEarly",
-   "resultat": "+23% par copie, à 26% près (29 coins)"
+   "resultat": "+15% par copie, à 19% près (36 coins)"
+  },
+  {
+   "wallet": "CGK8FJf2eKfpY6HY39R1gTwgZTqCZ8D1BnacZevfEQDH",
+   "nom": "CGK8…EQDH",
+   "resultat": "+12% par copie, à 19% près (32 coins)"
   },
   {
    "wallet": "9pheaqR87bkPFpHQDSUn3ksJfmpwjLF6BVB1zDXB5vZh",
    "nom": "9phe…5vZh",
-   "resultat": "+34% par copie, à 46% près (43 coins)"
+   "resultat": "+12% par copie, à 26% près (41 coins)"
+  },
+  {
+   "wallet": "GMEsS8xHu6U5wUoToNED2AciNEuhswvD57DhJ3rdQ6f6",
+   "nom": "GMEs…Q6f6",
+   "resultat": "+6% par copie, à 14% près (110 coins)"
+  },
+  {
+   "wallet": "ALxKFFwdCopAXz5jzLBkMTMBcviZ9Gc3f1ixa9C7yK19",
+   "nom": "ALxK…yK19",
+   "resultat": "+4% par copie, à 7% près (125 coins)"
   }
  ],
  "passage": [
