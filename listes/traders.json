@@ -1,6 +1,12 @@
 {
- "date": 1798287413,
+ "date": 1798303524,
  "marche": [
+  {
+   "wallet": "Dgv3f8gjQQr2pUGrVrzzJRh57zdvwKuu8QPVoFSttJKT",
+   "nom": "Dgv3…tJKT",
+   "resultat": "+17% par copie, à 12% près (83 coins, très risqués)",
+   "souple": true
+  },
   {
    "wallet": "5yMeTYYJNyEjV66hMSPMgwWCcntN8JSbBxaxwHcZ2Y3d",
    "nom": "miloshquant",
@@ -9,7 +15,8 @@
   {
    "wallet": "6K9gA4RfposwQxaTMcUbUhNKhr23h5b1gMvCdwhaEUDu",
    "nom": "6K9g…EUDu",
-   "resultat": "+24% par copie, à 19% près (27 coins)"
+   "resultat": "+24% par copie, à 19% près (27 coins, très risqués)",
+   "souple": true
   },
   {
    "wallet": "AKzvpsucQqDN7DykPtHWDxREsrnj4yqryxB4peTCjgjZ",
@@ -30,7 +37,7 @@
   {
    "wallet": "3uZ92uFpVQsfjKkx3GdHQMTEuov968Cv5J6d6TU8V4dC",
    "nom": "AloneEarly",
-   "resultat": "+15% par copie, à 19% près (36 coins)"
+   "resultat": "+13% par copie, à 19% près (36 coins)"
   },
   {
    "wallet": "CGK8FJf2eKfpY6HY39R1gTwgZTqCZ8D1BnacZevfEQDH",
@@ -45,7 +52,7 @@
   {
    "wallet": "ALxKFFwdCopAXz5jzLBkMTMBcviZ9Gc3f1ixa9C7yK19",
    "nom": "ALxK…yK19",
-   "resultat": "+4% par copie, à 7% près (125 coins)"
+   "resultat": "+7% par copie, à 9% près (98 coins)"
   }
  ],
  "passage": [

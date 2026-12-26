@@ -122,8 +122,8 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 |---|---|---|
 | Copie le trader après | 2 à 4 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
-| Traders copiés au départ | neuf, tous à l'essai | miloshquant |
-| Achats au départ | environ 4 par jour | environ 1 par semaine |
+| Traders copiés au départ | dix, tous à l'essai | miloshquant |
+| Achats au départ | environ 5 par jour | environ 1 par semaine |
 | Cherche d'autres traders tout seul | oui, jour et nuit | non |
 | Vrai argent | possible sur le petit serveur, quand un trader a réussi son essai | non |
 
@@ -131,17 +131,18 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 ### Qui il suit
 
-Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les neuf plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre (un peu plus que les frais mesurés) et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
+Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les dix plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre (un peu plus que les frais mesurés) et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes | Chances d'être vraiment bon |
 |---|---|---|---|---|
+| Dgv3…tJKT | 83 | +17 % (entre +5 % et +29 %) | 57 % | 69 % |
 | miloshquant | 55 | +27 % (entre +9 % et +45 %) | 45 % | 56 % |
 | AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | 61 % | 23 % |
 | 6K9g…EUDu | 27 | +24 % (entre +5 % et +43 %) | 70 % | 17 % |
-| ALxK…yK19 | 125 | +4 % (entre −3 % et +11 %) | 42 % | 8 % |
-| AloneEarly | 36 | +15 % (entre −4 % et +34 %) | 50 % | 3 % |
+| ALxK…yK19 | 98 | +7 % (entre −2 % et +16 %) | 41 % | 12 % |
+| AloneEarly | 36 | +13 % (entre −6 % et +32 %) | 50 % | 2 % |
 | BaaF…gKoG | 32 | +17 % (entre −7 % et +40 %) | 34 % | 2 % |
-| HSvv…Exmq | 31 | +10 % (entre −5 % et +25 %) | 45 % | 2 % |
+| HSvv…Exmq | 31 | +10 % (entre −5 % et +25 %) | 42 % | 2 % |
 | CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | 34 % | 2 % |
 | Fqtw…Wv8q | 12 | +22 % (entre −2 % et +47 %) | 50 % | 1 % |
 
@@ -149,7 +150,9 @@ Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coi
 
 Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai quand, après au moins 10 copies fictives, il gagne et a au moins deux chances sur trois d'être vraiment bon.
 
-Attention à AKzv…jgjZ : quelques wallets détiennent au départ la moitié de ses coins, qui finissent presque tous à zéro. Pour lui seul, le copieur accepte cette concentration.
+Attention à Dgv3…tJKT, AKzv…jgjZ et 6K9g…EUDu : ils achètent souvent les mêmes coins, dont quelques wallets détiennent la moitié au départ, et qui finissent presque tous à zéro. Pour eux seuls, le copieur accepte cette concentration.
+
+Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, le bot en fait deux copies fictives, et chacune est vendue quand le sien vend. Avec du vrai argent, il n'achète jamais deux fois le même coin en même temps.
 
 - **Les petits coins seulement.** Sur 9 400 achats de 97 gagnants de fomo, copier leurs coins de moins de 30 000 $ aurait rapporté 5 % en moyenne, et copier ceux de plus de 100 000 $ aurait fait perdre 17 %. Même chez les meilleurs, les gros coins n'ont rien rapporté : le copieur n'en achète pas.
 - **La vitesse compte.** Les bons traders sont suivis par d'autres bots : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 %. Le copieur refuse un achat si le prix a pris plus de 15 %.
