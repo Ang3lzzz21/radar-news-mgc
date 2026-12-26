@@ -196,7 +196,7 @@ Tant qu'aucun trader n'a réussi son essai, il n'y a rien à envoyer : `/argent`
 - Chaque achat prend un dixième de l'argent, entre 0,02 et 1 SOL, et suit seulement les traders qui ont réussi leur essai.
 - Si un cinquième de l'argent est perdu dans la journée, il attend le lendemain (minuit UTC). Si la moitié est perdue, il s'arrête et vous demande.
 - Les ordres passent par [Jupiter](https://developers.jup.ag/docs/swap/order-and-execute), sans abonnement. Chaque résultat est relu sur la blockchain : une panne ne fait ni acheter deux fois, ni oublier un achat.
-- **Avant de supprimer le serveur, faites `/retirer`** : la clé du wallet n'existe que là, et sans elle l'argent est perdu. `sudo copieur cle` l'affiche, pour en garder une copie.
+- **Avant de supprimer le serveur, faites `/retirer`** : la clé du wallet n'existe que là, et sans elle l'argent est perdu. `sudo copieur cle` l'affiche, pour en garder une copie. Si le serveur ne connaît pas encore cette commande (installé avant le 27 décembre 2026), tapez d'abord `sudo install -m 755 /opt/copieur/code/serveur.sh /usr/local/bin/copieur`.
 - Qui contrôle votre Telegram, votre serveur ou ce dépôt GitHub contrôle aussi cet argent : activez la validation en deux étapes sur les trois.
 
 ### Rapide, sur un petit serveur
