@@ -230,7 +230,7 @@ Commandes (à taper après « sudo copieur ») :
   etat       est-ce qu'il tourne ?
   journal    ce qu'il a fait en dernier
   test       vérifie chaque service et vous écrit sur Telegram
-  traders    vérifie les traders (quelques minutes, plusieurs centaines de requêtes)
+  traders    cherche des traders sur fomo (quelques minutes, environ 200 requêtes)
   cles       change les clés
   reglages   ouvre tous les réglages
   maj        prend la dernière version (fait tout seul chaque jour)

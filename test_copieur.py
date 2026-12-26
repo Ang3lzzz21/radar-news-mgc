@@ -449,20 +449,20 @@ def test_vente_pendant_un_achat(bot, monkeypatch):
 
 
 class Chaine:
-    """Fausse blockchain : les transactions d'un wallet, de la plus ancienne à la plus récente."""
+    """Fausse blockchain : les transactions d'un wallet, une par minute depuis 80 minutes."""
     def __init__(self, monkeypatch):
         self.txs, self.illisibles, self.lues = {}, set(), []
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "lire_transaction", self.lire)
 
-    def ajouter(self, signature, t, minutes=0):
-        t["blockTime"] -= 60 * minutes
+    def ajouter(self, signature, t):
+        t["blockTime"] = int(time.time()) - 60 * (80 - len(self.txs))
         self.txs[signature] = t
 
     def rpc(self, methode, wallet, options):
         assert methode == "getSignaturesForAddress"
         noms = list(self.txs)[::-1]
-        if "until" in options:
+        if options.get("until") in noms:                # comme le vrai serveur : introuvable = toute la liste
             noms = noms[:noms.index(options["until"])]
         return [{"signature": n, "err": self.txs[n]["meta"]["err"], "blockTime": self.txs[n]["blockTime"]}
                 for n in noms[:options["limit"]]]
@@ -491,19 +491,22 @@ def test_passage(bot, monkeypatch):
         chaine.lues.clear()
         asyncio.run(b.passage())
         return b.p
+
+    def repere(p):
+        return p.e["reperes"][W]["signature"]
     spam = {"sol": 0, "avant": 5, "apres": 5}
-    chaine.ajouter("VIEIL ACHAT", tx(**ACHAT), 10)
+    chaine.ajouter("VIEIL ACHAT", tx(**ACHAT))
     p = tour()
     assert "Copieur en marche" in bot.messages[0] and "&lt;Toto&gt; : +9%" in bot.messages[1]
     assert not p.positions and not chaine.lues          # on ne copie que ce qui vient après
-    assert tour().e["reperes"] == {W: "VIEIL ACHAT"} and not bot.messages
+    assert repere(tour()) == "VIEIL ACHAT" and not bot.messages
 
     chaine.ajouter("SPAM", tx(**spam))
-    chaine.ajouter("ACHAT", tx(**ACHAT), 30)
+    chaine.ajouter("ACHAT", tx(**ACHAT))
     chaine.ajouter("ECHEC", tx(-1, 0, 9, err={"x": 1}))
     p = tour()
     assert M in p.positions and "Achat fictif" in bot.messages[0] and len(bot.messages) == 1
-    assert chaine.lues == ["SPAM", "ACHAT"] and p.e["reperes"][W] == "ACHAT"
+    assert chaine.lues == ["SPAM", "ACHAT"] and repere(p) == "ACHAT"
 
     chaine.ajouter("VENTE 1", tx(1, 10**6, 6 * 10**5))
     chaine.ajouter("VENTE 2", tx(1, 6 * 10**5, 0))
@@ -513,7 +516,7 @@ def test_passage(bot, monkeypatch):
     p = tour()
     assert chaine.lues == ["VENTE 1", "VENTE 2"] and not p.positions and p.e["traders"][W]["copies"] == 1
     assert "(en partie)" in bot.messages[0] and "Vente fictive" in bot.messages[1]
-    assert p.e["reperes"][W] == "VENTE 2"
+    assert repere(p) == "VENTE 2"
 
     avant = bot.p.fichier.read_bytes()                  # rien d'utile : l'état ne bouge pas
     for i in range(c.RELECTURE_MAX):
@@ -521,13 +524,28 @@ def test_passage(bot, monkeypatch):
     tour()
     assert bot.p.fichier.read_bytes() == avant and len(chaine.lues) == c.RELECTURE_MAX
     chaine.ajouter("SPAM DE TROP", tx(**spam))
-    assert tour().e["reperes"][W] == "SPAM DE TROP"
+    assert repere(tour()) == "SPAM DE TROP"
 
-    chaine.ajouter("ACHAT REVENDU", tx(**ACHAT), 40)    # acheté et revendu entre deux tours
-    chaine.ajouter("REVENTE", tx(1, 10**6, 0), 20)
+    chaine.ajouter("ACHAT REVENDU", tx(**ACHAT))        # acheté et revendu entre deux tours
+    chaine.ajouter("REVENTE", tx(1, 10**6, 0))
     bot.solde_trader = 0
     p = tour()
-    assert not p.positions and not bot.messages and p.e["reperes"][W] == "REVENTE"
+    assert not p.positions and not bot.messages and repere(p) == "REVENTE"
+
+    bot.solde_trader = 10**6
+    chaine.ajouter("BIZARRE", {"meta": {"err": None}})  # ne doit pas bloquer la suite
+    chaine.ajouter("ACHAT 2", tx(**ACHAT))
+    en_panne = lambda *a: (_ for _ in ()).throw(c.ErreurApi("code 503"))
+    with monkeypatch.context() as m:
+        m.setattr(c, "infos_token", en_panne)
+        assert not tour().positions and repere(p) == "REVENTE"  # Jupiter en panne : on y reviendra
+    p = tour()
+    assert M in p.positions and repere(p) == "ACHAT 2"
+    p.e["reperes"][W]["signature"] = "DISPARUE"         # repère perdu : ne pas rejouer les anciennes ventes
+    p.sauver()
+    p = tour()
+    assert M in p.positions and "VENTE 1" not in chaine.lues and "REVENTE" not in chaine.lues
+    p.positions.clear()
 
     p.e["traders"][W] = {"copies": c.ESSAI_TRADER, "gagnantes": 0, "gain": -0.1}
     p.sauver()
@@ -539,7 +557,8 @@ def test_trades_pendant_une_coupure(bot, monkeypatch):
     """Le serveur coupe ; le trader achète puis revend la moitié avant notre retour."""
     import websockets
     connexions, chaine = [], Chaine(monkeypatch)
-    chaine.ajouter("VIEUX", tx(1, 500, 0), 9)
+    chaine.ajouter("VIEUX", tx(1, 500, 0))
+    bot.p.e["reperes"][W] = {"signature": "VIEUX", "heure": 0}
     monkeypatch.setattr(c, "CONNEXION_STABLE", 0)
 
     async def serveur(ws):
