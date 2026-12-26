@@ -143,7 +143,8 @@ class SansRoute(ErreurApi):
 
 # ---------------------------------------------------------------- réseau
 
-def http_json(url, entetes=None, corps=None, delai=10):
+def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2)):
+    """`patience` : secondes avant chaque nouvel essai, si le service répond qu'on lui en demande trop."""
     # Les messages d'erreur ne citent que l'hôte : l'URL peut contenir une clé.
     hote = urllib.parse.urlsplit(url).hostname
     req = urllib.request.Request(
@@ -151,12 +152,12 @@ def http_json(url, entetes=None, corps=None, delai=10):
         data=json.dumps(corps).encode() if corps is not None else None,
         headers={"Accept": "application/json", "Content-Type": "application/json",
                  "User-Agent": "copieur/1.0", **(entetes or {})})
-    for attente in (0.5, 1, 2, 0):
+    for attente in (*patience, 0):
         try:
             with urllib.request.urlopen(req, timeout=delai) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
-            if e.code == 429 and attente:  # trop de requêtes : on ralentit
+            if e.code == 429 and attente:
                 time.sleep(attente)
                 continue
             detail = e.read().decode("utf-8", "replace")[:300]
@@ -191,8 +192,8 @@ def infos_token(mint):
     raise SansRoute("token inconnu de Jupiter")
 
 
-def rpc(methode, *params, delai=10):
-    r = http_json(RPC_URL, corps={"jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, delai=delai)
+def rpc(methode, *params, **options):
+    r = http_json(RPC_URL, corps={"jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, **options)
     if "result" not in r:
         raise ErreurApi(f"Solana {methode} : {str(r.get('error'))[:120]}")
     return r["result"]

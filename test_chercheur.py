@@ -93,8 +93,9 @@ class Chaine:
             liste += [{"signature": f"bruit {wallet[0]} {i} {k}", "err": None, "blockTime": heure} for k in range(self.bruit)]
         return liste
 
-    def rpc(self, methode, sujet, options, *_, delai=10):
+    def rpc(self, methode, sujet, options, *_, delai=10, patience=()):
         assert delai == c.ARCHIVES                      # il fouille de vieux trades : c'est parfois très long
+        assert min(patience) >= 10                      # Solana demande dix secondes quand il est débordé
         self.demandes.append(methode)
         if self.pannes:
             panne = self.pannes.pop(0)

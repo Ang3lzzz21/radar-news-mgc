@@ -23,6 +23,7 @@ PAYEUR = "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51"  # paie les frais de ré
 CANDIDATS = Path(__file__).resolve().parent / "listes" / "candidats.txt"
 DEJA_LUS = CANDIDATS.with_name("deja_lus.txt")  # la date des études, puis les 8 premiers caractères de chaque wallet
 PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
+DEBORDE = 10, 20, 40     # secondes d'attente quand Solana en demande : insister gênerait la copie, qui se sert aussi de lui
 PATIENCE = 3600          # secondes : les archives de Solana tombent parfois en panne, et reviennent
 TIRAGE = 25              # trades lus à chaque tirage
 FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
@@ -156,7 +157,7 @@ class Chercheur:
                 time.sleep(1)
             self.lectures[methode] = time.time()
             try:
-                return c.rpc(methode, *parametres, delai=c.ARCHIVES)
+                return c.rpc(methode, *parametres, delai=c.ARCHIVES, patience=DEBORDE)
             except c.ErreurApi as e:
                 # Quand Solana répond clairement non, insister n'y change rien.
                 non = str(e).startswith("Solana ") and "try again" not in str(e)

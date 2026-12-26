@@ -149,14 +149,19 @@ def test_service_sature_et_sans_route(monkeypatch):
             raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(corps))
         return io.BytesIO(corps)
     monkeypatch.setattr(c.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(c.time, "sleep", lambda s: None)
-    assert c.coter(WSOL, M, 1) == 7
+    pauses = []
+    monkeypatch.setattr(c.time, "sleep", pauses.append)
+    assert c.coter(WSOL, M, 1) == 7 and pauses == [0.5, 1]
     for _ in range(2):
         with pytest.raises(c.SansRoute):
             c.coter(WSOL, M, 1)
     with pytest.raises(c.ErreurApi) as e:
         c.coter(WSOL, M, 1)
     assert not isinstance(e.value, c.SansRoute)
+    reponses, pauses[:] = [(429, b"lent")] * 3, []
+    with pytest.raises(c.ErreurApi, match="code 429"):  # la recherche, elle, n'est pas pressée
+        c.rpc("getTransaction", "S", delai=60, patience=(10, 20))
+    assert pauses == [10, 20] and not reponses
 
 
 def test_fichier_de_reglages(tmp_path, monkeypatch):
