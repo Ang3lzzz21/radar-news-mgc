@@ -34,7 +34,7 @@ import radar  # envoi Telegram
 DOSSIER = Path(__file__).parent
 # STATE_DIRECTORY : dossier donné par systemd quand le bot tourne sur un serveur.
 ETAT = Path(os.environ.get("STATE_DIRECTORY") or DOSSIER / "etat") / "copieur.json"
-TRADERS = DOSSIER / "listes" / "traders.json"  # premiers traders suivis, avant la première recherche
+TRADERS = DOSSIER / "listes" / "traders.json"  # traders conseillés : {mode: [{"wallet", "nom", "resultat"}]}
 SOL = "So11111111111111111111111111111111111111112"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
@@ -84,7 +84,8 @@ RESTE_MIN = 0.20         # on ne garde pas moins de 20 % d'une mise : les frais 
 ESSAIS_SANS_ROUTE = 40   # revente impossible autant de fois de suite : perte totale
 ESSAI_TRADER = 15        # après ce nombre de copies, un trader perdant est écarté
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
-CONNEXION_STABLE = 5     # secondes avant de considérer que l'écoute est bien en place
+PAUSE_VEILLE = 0.5       # secondes entre deux questions à Solana, dont le serveur public en accepte 4 par seconde
+SILENCE_MAX = 600        # secondes sans réponse de Solana avant de prévenir sur Telegram
 RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de déplacer le repère
 
 # Choix des traders. Le forfait gratuit de Solana Tracker donne 2 500 requêtes par mois.
@@ -100,7 +101,6 @@ ECART_ACHAT, ECART_VENTE = 0.05, 0.03  # supposés pour le premier tri, puis mes
 ESSAIS_PRIX = 15         # coins dont on mesure le vrai prix à l'heure de notre copie
 
 RPC_URL = os.environ.get("SOLANA_RPC_URL", "").strip() or "https://api.mainnet-beta.solana.com"
-WS_URL = os.environ.get("SOLANA_WS_URL", "").strip() or RPC_URL.replace("http", "ws", 1)
 
 
 class ErreurApi(Exception):
@@ -467,7 +467,7 @@ def refus_token(t):
 # ---------------------------------------------------------------- portefeuille fictif
 
 class Portefeuille:
-    def __init__(self, fichier=ETAT):
+    def __init__(self, fichier=ETAT, mode="marche"):
         self.fichier, self.neuf = fichier, not fichier.exists()
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
@@ -475,8 +475,12 @@ class Portefeuille:
             self.e = {"capital": CAPITAL, "solde": CAPITAL, "positions": {}, "traders": {},
                       "jour": aujourdhui(), "gain_jour": 0.0,
                       "reperes": {},      # dernière transaction traitée de chaque trader
-                      "mouvement": False,  # un achat ou une vente depuis le dernier bilan
-                      "selection": json.loads(TRADERS.read_text(encoding="utf-8"))}
+                      "mouvement": False}  # un achat ou une vente depuis le dernier bilan
+        # Chaque mode a ses traders, car leur retard n'est pas le même. Une liste plus récente que
+        # la dernière recherche la remplace.
+        liste = json.loads(TRADERS.read_text(encoding="utf-8"))
+        if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
+            self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]})
 
     def sauver(self):
         self.fichier.parent.mkdir(exist_ok=True)
@@ -592,14 +596,15 @@ def net(lamports):
 class Copieur:
     def __init__(self, portefeuille):
         self.p = portefeuille
-        self.attente = ATTENTE["marche"]
         self.traders = set()
         self.vues = OrderedDict()
         self.verrous = {}
         self.controles = {}
         self.valeurs = {}  # {token: SOL qu'on recevrait en le vendant maintenant}
         self.sol_usd = (0, 0)  # (heure, dollars pour un SOL)
+        self.muets = {}  # {trader: début de la panne qui empêche de lire ses trades}
         self.taches = set()
+        self.courrier = asyncio.Lock()  # les messages partent un par un, dans l'ordre
 
     def verrou(self, adresse):
         # Un seul ordre à la fois par token, un seul trade à la fois par wallet.
@@ -609,6 +614,7 @@ class Copieur:
         t = asyncio.create_task(coro)
         self.taches.add(t)
         t.add_done_callback(self._finie)
+        return t
 
     def _finie(self, t):
         self.taches.discard(t)
@@ -623,7 +629,8 @@ class Copieur:
         try:
             if radar.probleme_secrets():
                 raise radar.ErreurTelegram(radar.probleme_secrets())
-            await asyncio.to_thread(radar.envoyer, texte)
+            async with self.courrier:
+                await asyncio.to_thread(radar.envoyer, texte)
             return True
         except (radar.ErreurTelegram, OSError) as e:
             print(f"Telegram : {e}", flush=True)
@@ -671,19 +678,27 @@ class Copieur:
                 "commitment": "confirmed",
                 **({"until": repere["signature"], "limit": 1000} if repere else {"limit": 1})})
         except ErreurApi as e:
-            print(f"Rattrapage de {court(wallet)} impossible : {e}", flush=True)
+            if wallet not in self.muets:  # une seule ligne par panne
+                self.muets[wallet] = time.time()
+                print(f"Trades de {court(wallet)} illisibles : {e}", flush=True)
             return
+        self.muets.pop(wallet, None)
         if repere:  # un trader tout juste choisi n'a pas de repère : on ne copie que la suite
+            # Des trades plus vieux que le repère ? Ce serveur ne le connaît pas (il est en retard
+            # sur les autres, par exemple) : on ne garde que ce qui est plus récent.
+            for s in liste:
+                s["blockTime"] = s.get("blockTime") or time.time()
+            perdu = any(s["blockTime"] < repere["heure"] for s in liste)
+            liste = [s for s in liste if s["blockTime"] >= repere["heure"] + perdu]
             for s in reversed(liste):
-                heure = s.get("blockTime") or time.time()
-                if s.get("err") or heure < repere["heure"]:
+                if s.get("err"):
                     continue
                 try:
                     resultat = await self.sur_signature(wallet, s["signature"])
                 except Exception:  # une transaction inattendue ne doit pas bloquer les suivantes
                     traceback.print_exc()
                     continue
-                if not resultat and time.time() - heure < RETARD_MAX * 60:
+                if not resultat and time.time() - s["blockTime"] < RETARD_MAX * 60:
                     return  # on reprendra ici au prochain tour, sans rien sauter
         if liste and (not repere or len(liste) > RELECTURE_MAX):
             self.p.e["reperes"][wallet] = {"signature": liste[0]["signature"],
@@ -738,11 +753,13 @@ class Copieur:
                 return True
             symbole = infos.get("symbol") or court(mint)
             self.p.acheter(mint, symbole, wallet, quantite)
-        await self.dire(f"🟢 <b>Achat fictif de {radar.esc(symbole)}</b> : {MISE} SOL\n"
-                        f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
-                        f"il y a {duree(time.time() - heure)}\n"
-                        f"Prix : {hausse:+.0%} par rapport au sien. "
-                        f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>")
+        # Sans attendre Telegram : le trader a peut-être déjà revendu.
+        self.lancer(self.dire(
+            f"🟢 <b>Achat fictif de {radar.esc(symbole)}</b> : {MISE} SOL\n"
+            f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
+            f"il y a {duree(time.time() - heure)}\n"
+            f"Prix : {hausse:+.0%} par rapport au sien. "
+            f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>"))
         return True
 
     async def copier_vente(self, wallet, ordre):
@@ -872,7 +889,7 @@ class Copieur:
                 "🔎 Je cherche de bons traders sur fomo, réponse dans quelques minutes.")):
             try:
                 liste = await asyncio.to_thread(
-                    trouver_traders, self.p.ecartes(), (), e["selection"]["traders"], self.attente)
+                    trouver_traders, self.p.ecartes(), (), e["selection"]["traders"], ATTENTE[e["mode"]])
                 e["selection"], e["panne"] = {"date": time.time(), "traders": liste}, ""
             except Exception as erreur:
                 e["prochain_essai"] = time.time() + 6 * 3600  # chaque essai coûte des requêtes
@@ -901,7 +918,6 @@ class Copieur:
 
     async def passage(self):
         """Un seul tour, pour une tâche planifiée : tout ce qui s'est passé depuis le précédent."""
-        self.attente = ATTENTE["passage"]
         if self.p.neuf:
             await self.dire(self.bonjour())
         await self.choisir_traders()
@@ -911,52 +927,26 @@ class Copieur:
         await asyncio.gather(*self.taches)  # messages en cours d'envoi
         self.p.sauver()
 
-    async def boucle_ecoute(self):
-        import websockets
-        attente = 1
+    async def boucle_veille(self):
+        """Demande sans cesse à Solana ce que chaque trader vient de faire. C'est plus rapide que
+        l'écoute proposée par le serveur public, qui prend jusqu'à sept secondes de retard."""
+        en_cours, panne = {}, False
         while True:
-            voulus = self.wallets()
-            if not voulus:
+            wallets = sorted(self.wallets())
+            for wallet in wallets:
+                if wallet not in en_cours or en_cours[wallet].done():
+                    en_cours[wallet] = self.lancer(self.rattraper(wallet))
+                await asyncio.sleep(PAUSE_VEILLE)
+            muets = [self.muets[w] for w in wallets if w in self.muets]
+            if muets and not panne and time.time() - min(muets) > SILENCE_MAX:
+                panne = True
+                self.lancer(self.dire("⚠️ Solana ne répond plus : je ne vois plus les trades. "
+                                      "Je continue d'essayer."))
+            elif panne and not muets:
+                panne = False
+                self.lancer(self.dire("✅ Solana répond de nouveau."))
+            if not wallets:
                 await asyncio.sleep(1)
-                continue
-            debut = time.time()
-            try:
-                async with websockets.connect(WS_URL, ping_interval=20, max_size=2**23) as ws:
-                    await self.ecouter(ws, voulus)
-            except (OSError, websockets.WebSocketException, asyncio.TimeoutError) as e:
-                if time.time() - debut > CONNEXION_STABLE:
-                    attente = 1  # simple coupure (le serveur public en fait chaque minute)
-                else:
-                    print(f"Connexion Solana impossible ({type(e).__name__}), "
-                          f"nouvel essai dans {attente} s", flush=True)
-                await asyncio.sleep(attente)
-                attente = min(attente * 2, 60)
-
-    async def ecouter(self, ws, voulus):
-        """Écoute ces wallets, et rend la main quand la liste change."""
-        ids = dict(enumerate(sorted(voulus), 1))
-        for n, wallet in ids.items():
-            await ws.send(json.dumps({
-                "jsonrpc": "2.0", "id": n, "method": "logsSubscribe",
-                "params": [{"mentions": [wallet]}, {"commitment": "confirmed"}]}))
-        abonnements = {}
-        while self.wallets() and self.wallets() <= voulus:
-            try:
-                m = json.loads(await asyncio.wait_for(ws.recv(), 5))
-            except asyncio.TimeoutError:
-                continue
-            if m.get("id") in ids:
-                if "result" in m:
-                    abonnements[m["result"]] = ids[m["id"]]
-                    self.lancer(self.rattraper(ids[m["id"]]))
-                else:
-                    self.lancer(self.dire(f"⚠️ Le serveur Solana refuse d'écouter "
-                                          f"{court(ids[m['id']])} : {radar.esc(str(m.get('error')))}"))
-            elif m.get("method") == "logsNotification":
-                v = m["params"]["result"]["value"]
-                wallet = abonnements.get(m["params"]["subscription"])
-                if wallet and not v.get("err") and touche_un_token(v.get("logs") or []):
-                    self.lancer(self.sur_signature(wallet, v["signature"]))
 
     async def sans_fin(self, boucle):
         """Une erreur imprévue dans une boucle ne doit pas arrêter les autres."""
@@ -976,12 +966,7 @@ class Copieur:
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(40))
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (
-            self.boucle_traders, self.boucle_ecoute, self.boucle_positions)))
-
-
-def touche_un_token(logs):
-    """Écarte sans rien demander au serveur les simples envois de SOL (souvent du spam)."""
-    return any("Tokenkeg" in l or "TokenzQd" in l or "truncated" in l for l in logs)
+            self.boucle_traders, self.boucle_veille, self.boucle_positions)))
 
 
 AUCUN = ("🔎 Aucun trader copiable en ce moment : aucun de ceux que j'ai vérifiés sur fomo ne passe "
@@ -1008,7 +993,8 @@ def verifier():
     else:
         lignes.append("➖ Solana Tracker : pas de clé, donc pas de recherche de nouveaux traders")
     essai("Jupiter (prix)", lambda: "" if coter(SOL, USDC, LAMPORTS) else " : prix nul")
-    essai("Solana (trades en direct)", lambda: "" if rpc("getSlot") else " : réponse vide")
+    essai("Solana (trades en direct)",
+          lambda: "" if rpc("getSignaturesForAddress", USDC, {"limit": 1}) else " : réponse vide")
     texte = "🔧 <b>Vérification du copieur</b> (argent fictif)\n" + "\n".join(lignes)
     print(sans_balises(texte), flush=True)
     if radar.probleme_secrets():
@@ -1031,7 +1017,7 @@ def main():
             bot = Copieur(Portefeuille())
             asyncio.run(bot.dire(bot.bilan_actuel()))
         elif mode == "passage":
-            asyncio.run(Copieur(Portefeuille()).passage())
+            asyncio.run(Copieur(Portefeuille(mode=mode)).passage())
         elif mode == "test":
             sys.exit(0 if verifier() else 1)
         elif mode == "marche":

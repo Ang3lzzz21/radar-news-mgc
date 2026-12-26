@@ -114,57 +114,49 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 
 ## Copieur de meme coins (argent fictif)
 
-`copieur.py` suit des traders de l'application **fomo** et copie leurs achats et leurs ventes de meme coins, **en argent fictif**, au prix réel du moment. Il n'envoie aucune transaction et ne demande **aucune clé privée** : ne donnez jamais la vôtre. Il tourne gratuitement sur GitHub Actions, comme le radar.
+`copieur.py` suit des traders de l'application **fomo** et copie leurs achats et leurs ventes de meme coins, **en argent fictif**, au prix réel du moment. Il n'envoie aucune transaction et ne demande **aucune clé privée** : ne donnez jamais la vôtre.
+
+### Deux façons de le faire tourner
+
+| | Rapide : petit serveur | Gratuit : GitHub Actions |
+|---|---|---|
+| Copie le trader après | environ 2 secondes | environ 25 minutes |
+| Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
+| Traders copiés | miloshquant et 0xx_Hammy | miloshquant |
+| Achats | environ 4 par semaine | environ 1 par semaine |
+
+Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en double.
 
 ### Qui il suit
 
-**miloshquant** (vous pouvez voir son profil dans fomo) : le seul des 97 traders étudiés en détail, choisis parmi 1 455 gagnants de fomo, dont la copie tient avec notre retard.
+97 traders ont été étudiés en détail, parmi 1 455 gagnants de fomo (vous pouvez voir leurs profils dans l'application). Voici ce que le copieur aurait gagné avec eux en 2026, avec 3 % de frais par ordre :
 
-Ce que le copieur aurait fait depuis février 2026, avec les vrais prix, les vrais horaires de GitHub et 3 % de frais par ordre :
+| Trader copié | Coins | Gain moyen par copie | Copies gagnantes |
+|---|---|---|---|
+| miloshquant, rapide | 75 | +50 % | 55 % |
+| 0xx_Hammy, rapide | 246 | +29 % | 43 % |
+| miloshquant, gratuit | 41 | +40 % | 61 % |
 
-| | |
-|---|---|
-| Coins achetés par miloshquant | 75 |
-| Déjà en vente quand le copieur arrive | 20 |
-| Prix déjà trop haut | 10 |
-| Prix introuvables | 4 |
-| **Copies** | **41** |
-| Gain moyen par copie | **+40 %** (entre +10 % et +74 % : 41 copies, c'est peu) |
-| Copies gagnantes | 61 % |
-| Avec 0,1 SOL par achat | +1,66 SOL en dix mois |
+Pour le mode rapide, les vrais prix cinq secondes après leurs trades ont été relevés sur la blockchain pour 21 et 36 coins tirés au sort, puis les écarts appliqués à tous leurs coins. Avec 25 minutes de retard, copier 0xx_Hammy ne rapporte presque plus rien.
 
-Ses deux plus gros coups (FTR et Lobstar) font partie des prix introuvables : ils ne sont pas dans ces chiffres.
-
-- **Pourquoi lui** : il garde ses coins environ 12 heures, et le prix ne bouge presque pas juste après ses achats. Les traders connus sont suivis par des robots : quand on arrive, le prix a déjà bondi. Copier 26 d'entre eux avec 4 secondes de retard aurait fait **perdre 10 % par trade**, alors qu'eux gagnaient 31 %.
-- **Ce n'est pas une preuve.** Il a été repéré parce qu'il vient de bien réussir : la suite sera sans doute moins bonne. Sur ses trades de plus de 90 jours, la copie aurait donné +21 % au lieu de +40 %. Le gain vient de quelques gros coups, et près de quatre copies sur dix perdent. Le copieur sert à vérifier sur ses **nouveaux** trades, sans risquer d'argent.
+- **La vitesse compte.** Les bons traders sont suivis : le prix monte juste après leurs achats. Cinq secondes après GerardGamba ou bigwarzeth, il a déjà pris de 20 à 90 % : même un bot rapide arrive trop tard. Le copieur refuse un achat si le prix a pris plus de 15 %.
+- **Ce n'est pas une preuve.** Ces traders ont été choisis parce qu'ils viennent de bien réussir : la suite sera sans doute moins bonne. Le gain vient de quelques gros coups, et environ la moitié des copies perdent. Le copieur sert à vérifier sur leurs **nouveaux** trades, sans risquer d'argent.
 - **Rappel** : neuf wallets fomo sur dix [perdent de l'argent](https://bitquery.io/investigations/fomo-app-traders-lose-money), frais compris.
 
 ### Fonctionnement
 
-- **À chaque tour**, environ toutes les 45 minutes, le bot lit sur la blockchain ce que le trader a fait depuis le tour précédent.
 - **Achat** : 0,1 SOL fictif, si le trader garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (4 000 $ de liquidité, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, revente possible).
 - **Vente** : quand il vend, et dans la même proportion. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.
-- **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose. Comptez environ un achat par semaine.
+- **Messages Telegram** : chaque achat, chaque vente, et un bilan les jours où il s'est passé quelque chose.
 - Un trader dont 15 copies n'ont rien rapporté est écarté.
+- **Chercher d'autres traders tous les dix jours** (facultatif) : il faut une clé gratuite de [solanatracker.io](https://www.solanatracker.io/data-api), à ajouter sous le nom `SOLANATRACKER_API_KEY` : dans le texte du serveur, sur une ligne avant `FIN`, ou dans les secrets GitHub. Le bot relit alors le classement de fomo, garde les traders dont la copie aurait nettement rapporté, et vous prévient. Une recherche utilise environ 200 requêtes, sur les 2 500 gratuites du mois.
 
-### Mise en route
+### Rapide, sur un petit serveur
 
-1. Les secrets `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` du radar suffisent : rien à ajouter.
-2. **Testez** : onglet Actions, puis **Copieur de meme coins**, puis **Run workflow**, et choisissez `test`. Vous devez recevoir une vérification sur Telegram.
-3. Ensuite, il tourne tout seul. `bilan`, au même endroit, envoie les gains et les pertes.
+Tout se fait depuis un téléphone :
 
-**Chercher d'autres traders tous les dix jours** (facultatif) : ajoutez un secret `SOLANATRACKER_API_KEY` avec une clé gratuite de [solanatracker.io](https://www.solanatracker.io/data-api). Le bot relit alors le classement de fomo, garde les traders dont la copie aurait nettement rapporté, et vous prévient. Une recherche utilise environ 200 requêtes, sur les 2 500 gratuites du mois.
-
-**Mettre en pause :** onglet Actions, puis Copieur de meme coins, puis le menu `···`, puis **Disable workflow**.
-
-**Repartir de zéro :** supprimez `etat/copieur.json`.
-
-### En continu, sur un petit serveur (facultatif)
-
-Sur un serveur, le bot réagit en quelques secondes au lieu de 45 minutes. Pour un trader aussi lent, cela change peu, et le serveur coûte quelques dollars par mois. Tout se fait depuis un téléphone :
-
-1. Préparez le **token** de votre bot, votre **Id** Telegram et, si vous en avez une, votre clé Solana Tracker.
-2. Dans une note, collez ce texte et remplacez les valeurs après les `=` :
+1. Préparez le **token** de votre bot Telegram (dans @BotFather : `/mybots`, votre bot, puis **API Token**) et votre **Id** (écrivez à @userinfobot).
+2. Dans une note, collez ce texte et remplacez les deux « collez ici » :
 
 ```
 #!/bin/bash
@@ -172,21 +164,31 @@ curl -fsSL --retry 10 --retry-all-errors https://raw.githubusercontent.com/Ang3l
 bash /root/serveur.sh <<FIN
 TELEGRAM_BOT_TOKEN = collez ici
 TELEGRAM_CHAT_ID = collez ici
-SOLANATRACKER_API_KEY = collez ici
 FIN
 ```
 
-3. Chez [DigitalOcean](https://www.digitalocean.com/pricing/droplets), créez un **Droplet** : **Ubuntu 24.04**, la taille la moins chère, connexion par mot de passe. Dans **Additional Options**, activez **Startup scripts** et collez-y votre texte. Validez.
+3. Chez [DigitalOcean](https://www.digitalocean.com/pricing/droplets), créez un **Droplet** : **Ubuntu 24.04**, la taille la moins chère, connexion par mot de passe. Un nouveau compte reçoit [5 $ offerts pendant 90 jours](https://docs.digitalocean.com/platform/billing/signup-credit/), mais il faut une carte bancaire. Dans **Additional Options**, activez **Startup scripts** et collez-y votre texte. Validez.
 4. En quelques minutes, vous recevez sur Telegram une vérification, puis « Copieur en marche ». Rien au bout de dix minutes ? Le token ou l'Id est faux : supprimez le serveur et recommencez.
 
-Mettez alors en pause la tâche GitHub, sinon vous recevrez chaque message en double. Le serveur redémarre le bot après une panne et prend chaque jour la dernière version de ce dépôt. `sudo copieur` montre les commandes. **Pour ne plus payer, supprimez le Droplet** (Destroy) : l'éteindre ne suffit pas.
+Le serveur redémarre le bot après une panne et prend chaque jour la dernière version de ce dépôt. `sudo copieur` montre les commandes. **Pour ne plus payer, supprimez le Droplet** (Destroy) : l'éteindre ne suffit pas.
+
+### Gratuit, sur GitHub Actions
+
+GitHub ne fait en pratique qu'un tour toutes les 45 minutes environ. À chaque tour, le bot lit sur la blockchain ce que le trader a fait depuis le tour précédent.
+
+1. Les secrets `TELEGRAM_BOT_TOKEN` et `TELEGRAM_CHAT_ID` du radar suffisent : rien à ajouter.
+2. **Testez** : onglet Actions, puis **Copieur de meme coins**, puis **Run workflow**, et choisissez `test`. Vous devez recevoir une vérification sur Telegram.
+3. Ensuite, il tourne tout seul. `bilan`, au même endroit, envoie les gains et les pertes.
+
+**Mettre en pause :** onglet Actions, puis Copieur de meme coins, puis le menu `···`, puis **Disable workflow**.
+
+**Repartir de zéro :** supprimez `etat/copieur.json`.
 
 ### Sur un ordinateur
 
-Il faut [Python](https://www.python.org/downloads/) 3.11 ou plus récent. Copiez `copieur.env.exemple` sous le nom `copieur.env` et remplissez-le : il contient vos clés, **ne le mettez jamais sur GitHub**. Puis, dans le dossier du dépôt (sous Windows, écrivez `py` à la place de `python3`) :
+S'il reste allumé, il copie aussi vite que le petit serveur. Il faut [Python](https://www.python.org/downloads/) 3.11 ou plus récent, et rien d'autre. Copiez `copieur.env.exemple` sous le nom `copieur.env` et remplissez-le : il contient vos clés, **ne le mettez jamais sur GitHub**. Puis, dans le dossier du dépôt (sous Windows, écrivez `py` à la place de `python3`) :
 
 ```
-python3 -m pip install -r requirements-copieur.txt
 python3 copieur.py test      # vérifie chaque service et vous écrit sur Telegram
 python3 copieur.py passage   # fait un seul tour
 python3 copieur.py           # tourne sans arrêt (Ctrl+C pour l'arrêter)

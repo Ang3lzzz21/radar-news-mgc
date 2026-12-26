@@ -302,7 +302,8 @@ def test_fichier_de_reglages(tmp_path, monkeypatch):
 def bot(tmp_path, monkeypatch):
     """1 token = 1000 lamports au départ ; prix modifiable, None = aucune route. 1 SOL = 100 $."""
     liste = tmp_path / "traders.json"
-    liste.write_text('{"date": 0, "traders": [{"wallet": "%s", "nom": "<Toto>", "resultat": "+9%%"}]}' % W)
+    toto = {"wallet": W, "nom": "<Toto>", "resultat": "+9%"}
+    liste.write_text(json.dumps({"date": 0, "marche": [toto], "passage": [{**toto, "resultat": "+8%"}]}))
     monkeypatch.setattr(c, "TRADERS", liste)
     b = c.Copieur(c.Portefeuille(tmp_path / "etat" / "copieur.json"))
     b.traders, b.prix, b.messages, b.solde_trader = {W}, 1000.0, [], 10**6
@@ -489,12 +490,11 @@ def test_passage(bot, monkeypatch):
     monkeypatch.setattr(c.asyncio, "sleep", sans_attendre)
 
     def tour():
-        b = c.Copieur(c.Portefeuille(bot.p.fichier))
+        b = c.Copieur(c.Portefeuille(bot.p.fichier, "passage"))
         b.dire = dire
         bot.messages.clear()
         chaine.lues.clear()
         asyncio.run(b.passage())
-        assert b.attente == c.ATTENTE["passage"]        # les traders sont jugés avec le retard de GitHub
         return b.p
 
     def repere(p):
@@ -502,7 +502,7 @@ def test_passage(bot, monkeypatch):
     spam = {"sol": 0, "avant": 5, "apres": 5}
     chaine.ajouter("VIEIL ACHAT", tx(**ACHAT))
     p = tour()
-    assert "Copieur en marche" in bot.messages[0] and "&lt;Toto&gt; : +9%" in bot.messages[1]
+    assert "Copieur en marche" in bot.messages[0] and "&lt;Toto&gt; : +8%" in bot.messages[1]
     assert not p.positions and not chaine.lues          # on ne copie que ce qui vient après
     assert repere(tour()) == "VIEIL ACHAT" and not bot.messages
 
@@ -558,38 +558,59 @@ def test_passage(bot, monkeypatch):
     assert bot.messages == [c.AUCUN] and p.e["reperes"] == {}
 
 
-def test_trades_pendant_une_coupure(bot, monkeypatch):
-    """Le serveur coupe ; le trader achète puis revend la moitié avant notre retour."""
-    import websockets
-    connexions, chaine = [], Chaine(monkeypatch)
-    chaine.ajouter("VIEUX", tx(1, 500, 0))
-    bot.p.e["reperes"][W] = {"signature": "VIEUX", "heure": 0}
-    monkeypatch.setattr(c, "CONNEXION_STABLE", 0)
-
-    async def serveur(ws):
-        connexions.append(1)
-        m = json.loads(await ws.recv())
-        await ws.send(json.dumps({"id": m["id"], "result": 1}))
-        await asyncio.sleep(0.2)
-        if len(connexions) == 1:
-            chaine.ajouter("A", tx(**ACHAT))
-            chaine.ajouter("RATE", tx(-1, 0, 500, err={"x": 1}))
-            chaine.ajouter("V", tx(1, 10**6, 5 * 10**5))
-        else:
-            await ws.wait_closed()
-
+def veiller(bot, fin, secondes=3):
+    """Laisse tourner la vraie boucle jusqu'à ce que `fin()` soit vrai."""
     async def f():
-        async with websockets.serve(serveur, "127.0.0.1", 0) as s:
-            monkeypatch.setattr(c, "WS_URL", f"ws://127.0.0.1:{s.sockets[0].getsockname()[1]}")
-            t = asyncio.create_task(bot.boucle_ecoute())
-            for _ in range(60):
-                await asyncio.sleep(0.05)
-                if len(bot.messages) == 2:
-                    break
-            t.cancel()
+        t = asyncio.create_task(bot.boucle_veille())
+        limite = time.time() + secondes
+        while not fin() and time.time() < limite:
+            await asyncio.sleep(0.01)
+        t.cancel()
+        await asyncio.gather(*bot.taches, return_exceptions=True)
     asyncio.run(f())
+    assert fin()
+
+
+def test_veille(bot, monkeypatch):
+    """Trades vus dans l'ordre ; un serveur en retard ou en panne ne fait rien rejouer ni rien perdre."""
+    monkeypatch.setattr(c, "PAUSE_VEILLE", 0.002)
+    chaine = Chaine(monkeypatch)
+    chaine.ajouter("VIEUX", tx(**ACHAT))
+    repere = lambda: bot.p.e["reperes"].get(W, {}).get("signature")
+    veiller(bot, lambda: repere() == "VIEUX")           # trader tout juste choisi : on ne copie que la suite
+    assert not chaine.lues
+
+    chaine.ajouter("A", tx(**ACHAT))
+    veiller(bot, lambda: M in bot.p.positions and repere() == "A")
+    chaine.ajouter("V", tx(1, 10**6, 5 * 10**5))
+    veiller(bot, lambda: repere() == "V")
     assert "Achat" in bot.messages[0] and "(en partie)" in bot.messages[1]
-    assert len(connexions) == 2 and chaine.lues == ["A", "V"]
+    assert chaine.lues == ["A", "V"]
+
+    # Après un redémarrage, un serveur en retard ne connaît pas encore « V » : la vente n'est pas recomptée.
+    reste, demandes = bot.p.positions[M]["quantite"], []
+    bot.vues.clear()
+    with monkeypatch.context() as m:
+        m.setattr(c, "RELECTURE_MAX", 0)
+        m.setattr(c, "rpc", lambda *a: demandes.append(a) or [
+            {"signature": n, "err": None, "blockTime": chaine.txs[n]["blockTime"]} for n in ("A", "VIEUX")])
+        veiller(bot, lambda: len(demandes) > 5)
+    assert repere() == "V" and bot.p.positions[M]["quantite"] == reste and chaine.lues == ["A", "V"]
+
+    # Solana ne répond plus ; le trader vend le reste pendant ce temps.
+    bot.messages.clear()
+    chaine.ajouter("FIN", tx(1, 5 * 10**5, 0))
+    with monkeypatch.context() as m:
+        m.setattr(c, "SILENCE_MAX", 0.05)
+        m.setattr(c, "rpc", lambda *a: (_ for _ in ()).throw(c.ErreurApi("code 503")))
+
+        def reparer():
+            if bot.messages:
+                m.setattr(c, "rpc", chaine.rpc)
+            return len(bot.messages) == 3
+        veiller(bot, reparer)
+    assert "ne répond plus" in bot.messages[0] and not bot.p.positions
+    assert sorted("Vente" in t for t in bot.messages[1:]) == [False, True]  # la vente, et « répond de nouveau »
 
 
 def test_choisir_traders(bot, monkeypatch):
@@ -643,6 +664,26 @@ def test_choisir_traders(bot, monkeypatch):
     assert tour(prochain_essai=6 * 3600) == [c.AUCUN] and bot.traders == set() and not reponses
 
 
+def test_mode(bot, monkeypatch, tmp_path):
+    """Chaque mode a ses traders et juge les suivants avec son propre retard ; une liste plus récente passe devant."""
+    attentes, etat = [], tmp_path / "commun" / "copieur.json"
+    monkeypatch.setattr(c, "trouver_traders", lambda ecartes, wallets, suivis, attente: attentes.append(attente) or suivis)
+
+    def tour(mode, cle):
+        monkeypatch.setenv("SOLANATRACKER_API_KEY", cle)
+        b = c.Copieur(c.Portefeuille(etat, mode))
+        b.dire = bot.dire
+        bot.messages.clear()
+        asyncio.run(b.choisir_traders())
+        return bot.messages[-1] if bot.messages else ""
+    assert "+9%" in tour("marche", "cle")
+    assert tour("marche", "cle") == ""                  # déjà cherché et déjà annoncé
+    assert "+8%" in tour("passage", "cle") and attentes == [5, 25 * 60]
+    titi = {"wallet": X, "nom": "Titi", "resultat": "+7%"}
+    c.TRADERS.write_text(json.dumps({"date": time.time() + 9, "marche": [], "passage": [titi]}))
+    assert "Titi" in tour("passage", "")
+
+
 def test_bilan_du_jour(bot, monkeypatch):
     """Un message par jour où il s'est passé quelque chose, sinon un par semaine."""
     def matin(jour):
@@ -683,7 +724,7 @@ def test_verifier(marche, monkeypatch, capsys):
     envoyes = []
     monkeypatch.setattr(c, "tracker", lambda chemin: {"credits": 1234})
     monkeypatch.setattr(c, "coter", lambda *a: 5)
-    monkeypatch.setattr(c, "rpc", lambda m: 5)
+    monkeypatch.setattr(c, "rpc", lambda *a: [5])
     monkeypatch.setattr(c.radar, "envoyer", envoyes.append)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123456789:" + "A" * 35)
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "5550001")
@@ -698,33 +739,3 @@ def test_verifier(marche, monkeypatch, capsys):
     with pytest.raises(c.radar.ErreurTelegram):
         c.verifier()
     assert len(envoyes) == 3 and "AAAA" not in capsys.readouterr().out
-
-
-def test_ecoute_websocket(bot, monkeypatch):
-    """Un vrai serveur websocket local : abonnement, spam ignoré, achat copié."""
-    import websockets
-    lues = []
-
-    async def serveur(ws):
-        m = json.loads(await ws.recv())
-        assert m["method"] == "logsSubscribe" and m["params"][0] == {"mentions": [W]}
-        await ws.send(json.dumps({"id": m["id"], "result": 77}))
-        for sig, log in [("SPAM", "Program 11111111111111111111111111111111 invoke [1]"),
-                         ("S", "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]")]:
-            await ws.send(json.dumps({"method": "logsNotification", "params": {
-                "subscription": 77, "result": {"value": {"signature": sig, "err": None, "logs": [log]}}}}))
-        await ws.wait_closed()
-
-    async def f():
-        monkeypatch.setattr(c, "lire_transaction", lambda s: lues.append(s) or tx(**ACHAT))
-        async with websockets.serve(serveur, "127.0.0.1", 0) as s:
-            port = s.sockets[0].getsockname()[1]
-            monkeypatch.setattr(c, "WS_URL", f"ws://127.0.0.1:{port}")
-            t = asyncio.create_task(bot.boucle_ecoute())
-            for _ in range(40):
-                await asyncio.sleep(0.05)
-                if bot.p.positions:
-                    break
-            t.cancel()
-    asyncio.run(f())
-    assert M in bot.p.positions and lues == ["S"]

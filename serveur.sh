@@ -11,7 +11,6 @@ DEPOT=https://github.com/Ang3lzzz21/radar-news-mgc.git
 BRANCHES="main claude/busy-ritchie-uysi6p"  # la première qui contient le copieur
 BASE=/opt/copieur
 CODE=$BASE/code
-VENV=$BASE/venv
 REGLAGES=$CODE/copieur.env
 export STATE_DIRECTORY=/var/lib/copieur  # argent fictif, positions et traders choisis
 declare -A CLES=()
@@ -21,7 +20,7 @@ dire() { ETAPE=$*; printf '\n▶ %s\n' "$*"; }
 
 # Tout ce qui vient d'Internet tourne avec un utilisateur sans aucun droit sur le serveur.
 en_copieur() { (cd "$BASE" && exec runuser -u copieur -- env HOME="$BASE" "$@"); }
-bot() { en_copieur "$VENV/bin/python" -u "$CODE/copieur.py" "$@"; }
+bot() { en_copieur python3 -u "$CODE/copieur.py" "$@"; }
 
 nettoyer() {  # enlève espaces et guillemets ajoutés par un copier-coller
     local v=$1
@@ -78,7 +77,7 @@ installer_paquets() {
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
     for essai in $(seq 20); do  # au premier démarrage, le serveur se met parfois à jour tout seul
         if apt-get update -qq &&
-            apt-get install -y -qq -o DPkg::Lock::Timeout=300 git curl ca-certificates python3-venv >/dev/null; then
+            apt-get install -y -qq -o DPkg::Lock::Timeout=300 git curl ca-certificates python3 >/dev/null; then
             return
         fi
         echo "Paquets indisponibles, nouvel essai dans 15 s ($essai/20)"
@@ -99,11 +98,6 @@ prendre_code() {
     return 1
 }
 
-prendre_bibliotheques() {
-    en_copieur "$VENV/bin/pip" install -q --disable-pip-version-check --no-cache-dir \
-        --only-binary :all: -r "$CODE/requirements-copieur.txt"
-}
-
 creer_services() {
     cat > /etc/systemd/system/copieur.service <<SERVICE
 [Unit]
@@ -114,7 +108,7 @@ After=network-online.target time-sync.target
 [Service]
 User=copieur
 WorkingDirectory=$CODE
-ExecStart=$VENV/bin/python -u $CODE/copieur.py
+ExecStart=/usr/bin/python3 -u $CODE/copieur.py
 Environment=PYTHONDONTWRITEBYTECODE=1
 StateDirectory=copieur
 StateDirectoryMode=0700
@@ -178,8 +172,6 @@ installer() {
 
     dire "Téléchargement du copieur"
     prendre_code
-    [ -x "$VENV/bin/pip" ] || en_copieur python3 -m venv "$VENV"
-    prendre_bibliotheques
     ecrire_reglages
     install -m 755 "$CODE/serveur.sh" /usr/local/bin/copieur
 
@@ -194,14 +186,13 @@ installer() {
     echo "✅ Le copieur tourne, même si vous fermez cette fenêtre. Pour voir ses commandes : sudo copieur"
 }
 
-empreinte() { cat "$CODE"/{copieur.py,radar.py,requirements-copieur.txt} | sha256sum; }
+empreinte() { cat "$CODE"/{copieur.py,radar.py,listes/traders.json} | sha256sum; }
 
 mettre_a_jour() {
     local avant
     avant=$(empreinte)
     prendre_code || { echo "GitHub ne répond pas, rien n'a changé."; exit 1; }
     [ "$(empreinte)" != "$avant" ] || { echo "Déjà à jour."; return; }
-    prendre_bibliotheques
     systemctl try-restart copieur.service
     echo "✅ Copieur mis à jour."
 }
