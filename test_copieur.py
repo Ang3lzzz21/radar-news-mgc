@@ -137,7 +137,7 @@ def marche(monkeypatch):
     `apres` et `sortie` = prix par rapport au sien quand notre copie arrive."""
     class Marche:
         fois, apres, sortie, tokens, delai, demandes, pannes = [2.0], 1.0, 1.0, 40, 3600, [], set()
-        createur, credits, invendus = X, 2000, 0
+        createur, credits, invendus, attente = X, 2000, 0, c.ATTENTE["passage"]
     m, t0 = Marche(), time.time() - 40 * 86400
 
     def http_json(url, entetes=None):
@@ -168,8 +168,8 @@ def marche(monkeypatch):
             )[:1 if i < m.invendus else 2]]}
         assert chemin.startswith("/price/history/timestamp?token=T")
         i, heure = (int(x) for x in chemin.removeprefix("/price/history/timestamp?token=T").split("&timestamp="))
-        achat = abs(heure - (t0 + i * 10000 + c.ATTENTE)) < 2
-        assert achat or abs(heure - (t0 + i * 10000 + m.delai + c.ATTENTE)) < 2
+        achat = abs(heure - (t0 + i * 10000 + m.attente)) < 2
+        assert achat or abs(heure - (t0 + i * 10000 + m.delai + m.attente)) < 2
         return {"price": m.apres if achat else m.sortie * m.fois[i % len(m.fois)]}
     monkeypatch.setenv("SOLANATRACKER_API_KEY", "cle")
     monkeypatch.setattr(c, "http_json", http_json)
@@ -180,20 +180,21 @@ def marche(monkeypatch):
 
 
 def test_juger(marche):
-    n = time.time()
-    assert c.juger(W, n)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+    def juger():
+        return c.juger(W, time.time(), marche.attente)
+    assert juger()[:2] == (True, "+88% par copie, à 0% près (40 coins)")
     assert len(marche.demandes) == 1 + 2 * c.ESSAIS_PRIX
     marche.apres, marche.sortie = 1.1, 0.8              # vrais prix : 10 % plus cher, puis 20 % moins cher
-    assert c.juger(W, n)[:2] == (True, "+37% par copie, à 0% près (40 coins)")
+    assert juger()[:2] == (True, "+37% par copie, à 0% près (40 coins)")
     marche.sortie = 0.3                                 # le coin s'effondre après sa vente
-    assert c.juger(W, n)[:2] == (False, "-49% par copie, à 0% près (40 coins)")
+    assert juger()[:2] == (False, "-49% par copie, à 0% près (40 coins)")
     marche.apres, marche.sortie = 1.5, 1.0              # tout le monde achète derrière lui
-    assert c.juger(W, n)[:2] == (False, "le prix monte trop vite après lui")
+    assert juger()[:2] == (False, "le prix monte trop vite après lui")
     marche.pannes = {"/price/"}                         # on ne sait pas : surtout ne pas conclure
     with pytest.raises(c.ErreurApi):
-        c.juger(W, n)
+        juger()
     marche.pannes, marche.apres, marche.createur = set(), 1.0, W
-    assert c.juger(W, n)[:2] == (False, "il crée lui-même une partie de ses coins")
+    assert juger()[:2] == (False, "il crée lui-même une partie de ses coins")
 
     # refusé sans dépenser d'autres requêtes
     marche.createur = X
@@ -203,20 +204,23 @@ def test_juger(marche):
                         ([3.0] * 20 + [0.9] * 20, "+70% par copie")):         # il ne gagne plus
         marche.fois = fois
         marche.demandes.clear()
-        bon, resultat, _ = c.juger(W, n)
+        bon, resultat, _ = juger()
         assert not bon and resultat.startswith(texte), resultat
         assert len(marche.demandes) == 1
-    marche.fois, marche.delai = [2.0], c.ATTENTE - 60   # revendu avant qu'on arrive
-    assert c.juger(W, n)[:2] == (False, "trop peu de coins gardés assez longtemps (0)")
-    marche.delai, marche.tokens = 3600, 24
-    assert c.juger(W, n)[:2] == (False, "trop peu de coins gardés assez longtemps (24)")
+    marche.fois, marche.delai = [2.0], 600              # revendu avant qu'on arrive…
+    assert juger()[:2] == (False, "trop peu de coins gardés assez longtemps (0)")
+    marche.attente = c.ATTENTE["marche"]                # … sauf si le bot écoute en continu
+    assert juger()[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+    marche.attente, marche.delai, marche.tokens = c.ATTENTE["passage"], 3600, 24
+    assert juger()[:2] == (False, "trop peu de coins gardés assez longtemps (24)")
     marche.tokens, marche.invendus = 40, 40             # jamais vendus : comptés à la moitié du prix actuel
     marche.fois = [2.0]
     with pytest.raises(c.ErreurApi):
-        c.juger(W, n)                                   # aucune vente : rien à mesurer
+        juger()                                         # aucune vente : rien à mesurer
 
 
 def test_trouver_traders(marche, capsys, monkeypatch):
+    marche.attente = c.ATTENTE["marche"]
     bons = c.trouver_traders()  # R est un robot ; V a le meilleur rendement
     assert {t["wallet"][0] for t in bons} == {"V", "Y", "Z"} and bons[0]["nom"] == "VVVV…VVVV"
     assert "✅ VVVV…VVVV : +88% par copie" in capsys.readouterr().out
@@ -490,6 +494,7 @@ def test_passage(bot, monkeypatch):
         bot.messages.clear()
         chaine.lues.clear()
         asyncio.run(b.passage())
+        assert b.attente == c.ATTENTE["passage"]        # les traders sont jugés avec le retard de GitHub
         return b.p
 
     def repere(p):
@@ -592,8 +597,9 @@ def test_choisir_traders(bot, monkeypatch):
     choisi = {"wallet": X, "nom": "Titi", "resultat": "+9% par copie"}
     reponses = [c.ErreurApi("code 401"), c.ErreurApi("code 401"), [choisi], KeyError("period"), []]
 
-    def trouver_traders(ecartes, suivis):
-        assert suivis == bot.p.e["selection"]["traders"]
+    def trouver_traders(ecartes, wallets, suivis, attente):
+        assert suivis == bot.p.e["selection"]["traders"] and not wallets
+        assert attente == c.ATTENTE["marche"]
         r = reponses.pop(0)
         if isinstance(r, Exception):
             raise r

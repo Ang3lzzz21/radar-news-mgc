@@ -92,7 +92,8 @@ JOURS_SELECTION = 10
 QUOTA_MIN = 250          # requêtes : une recherche en demande environ 200
 PAGES_CLASSEMENT = 5     # de 100 traders, pour chaque période
 LECTURES_MAX = 50        # traders dont on lit les 1 000 derniers trades (une requête chacun)
-ATTENTE = 25 * 60        # secondes : retard moyen quand GitHub Actions fait un tour par heure
+# Secondes entre son trade et notre copie : en continu, ou avec un tour de GitHub Actions par heure.
+ATTENTE = {"marche": 5, "passage": 25 * 60}
 COPIES_MIN = 25          # en dessous, une moyenne ne prouve rien
 COUT_ORDRE = 0.03        # frais du pool, prix un peu moins bon et réseau, à chaque ordre
 ECART_ACHAT, ECART_VENTE = 0.05, 0.03  # supposés pour le premier tri, puis mesurés
@@ -309,10 +310,10 @@ def prix_actuels(mints):
             for r in par_paquets("/price/v3", "ids", mints, 50) for m, v in r.items()}
 
 
-def ecarts_reels(liste):
-    """[(hausse avant notre achat, baisse avant notre vente)] : vrais prix, ATTENTE secondes après lui."""
+def ecarts_reels(liste, attente):
+    """[(hausse avant notre achat, baisse avant notre vente)] : vrais prix, `attente` secondes après lui."""
     def ecart(mint, heure, prix):
-        r = tracker("/price/history/timestamp", token=mint, timestamp=int(heure + ATTENTE))
+        r = tracker("/price/history/timestamp", token=mint, timestamp=int(heure + attente))
         return min(9, r["price"] / prix - 1)
 
     ecarts = []
@@ -325,13 +326,13 @@ def ecarts_reels(liste):
     return ecarts
 
 
-def juger(wallet, maintenant):
+def juger(wallet, maintenant, attente):
     """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement)."""
     trades = tracker(f"/wallet/{wallet}/trades").get("trades") or []
     # On ne peut copier que les coins qu'il garde encore quand on arrive.
     liste = sorted((p for p in lire_positions(trades)
                     if p["mise"] >= 5 and maintenant - p["debut"] > 3600
-                    and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > ATTENTE)),
+                    and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > attente)),
                    key=lambda p: p["debut"])
     if len(liste) < COPIES_MIN:
         return False, f"trop peu de coins gardés assez longtemps ({len(liste)})", 0
@@ -356,7 +357,7 @@ def juger(wallet, maintenant):
     # Dernier contrôle : que vaut le coin quand notre copie arrive vraiment ?
     vendus = [p for p in liste if p["ventes"]]
     random.shuffle(vendus)
-    ecarts = ecarts_reels(vendus)
+    ecarts = ecarts_reels(vendus, attente)
     if len(ecarts) < ESSAIS_PRIX / 2:
         raise ErreurApi("prix introuvables pour ses coins")
     hausses = [h for h, _ in ecarts if h <= HAUSSE_MAX]  # au-delà, le bot n'achète pas
@@ -365,7 +366,7 @@ def juger(wallet, maintenant):
     return essai(max(0.0, statistics.mean(hausses)), max(0.0, statistics.mean(b for _, b in ecarts)))
 
 
-def trouver_traders(ecartes=(), wallets=(), suivis=()):
+def trouver_traders(ecartes=(), wallets=(), suivis=(), attente=ATTENTE["marche"]):
     """Les traders à suivre : [{"wallet", "nom", "resultat"}]. Affiche chaque verdict."""
     if not cle_classement():
         raise ErreurApi("Il manque la clé SOLANATRACKER_API_KEY.")
@@ -380,7 +381,7 @@ def trouver_traders(ecartes=(), wallets=(), suivis=()):
         if wallet in ecartes:
             continue
         try:
-            bon, resultat, note = juger(wallet, maintenant)
+            bon, resultat, note = juger(wallet, maintenant, attente)
         except Exception as e:  # des données inattendues sur un wallet ne bloquent pas les autres
             raison = e if isinstance(e, ErreurApi) else repr(e)
             bon, resultat, note, pannes = False, f"non vérifié ({raison})", 0, pannes + 1
@@ -591,11 +592,13 @@ def net(lamports):
 class Copieur:
     def __init__(self, portefeuille):
         self.p = portefeuille
+        self.attente = ATTENTE["marche"]
         self.traders = set()
         self.vues = OrderedDict()
         self.verrous = {}
         self.controles = {}
         self.valeurs = {}  # {token: SOL qu'on recevrait en le vendant maintenant}
+        self.sol_usd = (0, 0)  # (heure, dollars pour un SOL)
         self.taches = set()
 
     def verrou(self, adresse):
@@ -687,6 +690,12 @@ class Copieur:
                                            "heure": liste[0].get("blockTime") or time.time()}
             self.p.sauver()
 
+    async def prix_sol(self):
+        """Dollars pour un SOL, demandés une fois par minute au plus : un achat n'attend pas."""
+        if time.time() - self.sol_usd[0] > 60:
+            self.sol_usd = time.time(), await asyncio.to_thread(coter, SOL, USDC, LAMPORTS) / 1e6
+        return self.sol_usd[1]
+
     async def copier_achat(self, wallet, ordre, heure):
         """Faux si une panne empêche de décider : il faudra réessayer."""
         mint = ordre["mint"]
@@ -699,20 +708,20 @@ class Copieur:
                 raison = f"trop tard ({duree(retard)})"
             if not raison:
                 try:
-                    infos, recu = await asyncio.gather(
+                    prix = ordre["prix"] / (await self.prix_sol() if ordre["en_usd"] else 1)
+                    essai = max(1, int(MISE / prix))  # ce qu'il aurait eu pour notre mise
+                    # Tout en même temps : chaque seconde compte.
+                    infos, recu, retour = await asyncio.gather(
                         asyncio.to_thread(infos_token, mint),
-                        asyncio.to_thread(coter, SOL, mint, MISE * LAMPORTS))
-                    quantite, prix = int(recu * (1 - GLISSEMENT)), ordre["prix"]
-                    if ordre["en_usd"]:
-                        prix /= await asyncio.to_thread(coter, SOL, USDC, LAMPORTS) / 1e6
+                        asyncio.to_thread(coter, SOL, mint, MISE * LAMPORTS),
+                        asyncio.to_thread(coter, mint, SOL, essai))
+                    quantite = int(recu * (1 - GLISSEMENT))
                     hausse = MISE / max(quantite, 1) / prix - 1
                     raison = refus_token(infos)
                     if not raison and hausse > HAUSSE_MAX:
                         raison = f"prix déjà {hausse:+.0%} par rapport au trader"
-                    if not raison:
-                        retour = net(await asyncio.to_thread(coter, mint, SOL, quantite))
-                        if retour < MISE * (1 - ALLER_RETOUR_MAX):
-                            raison = "revente trop chère"
+                    if not raison and net(retour * quantite / essai) < MISE * (1 - ALLER_RETOUR_MAX):
+                        raison = "revente trop chère"
                     if not raison and retard > 60 and (
                             await asyncio.to_thread(solde_token, wallet, mint) < 0.97 * ordre["garde"]):
                         raison = "le trader a déjà commencé à revendre"
@@ -837,6 +846,10 @@ class Copieur:
 
     async def boucle_positions(self):
         while True:
+            try:
+                await self.prix_sol()
+            except ErreurApi:
+                pass  # redemandé au moment d'acheter
             await self.surveiller()
             await asyncio.sleep(10)
 
@@ -859,7 +872,7 @@ class Copieur:
                 "🔎 Je cherche de bons traders sur fomo, réponse dans quelques minutes.")):
             try:
                 liste = await asyncio.to_thread(
-                    trouver_traders, self.p.ecartes(), suivis=e["selection"]["traders"])
+                    trouver_traders, self.p.ecartes(), (), e["selection"]["traders"], self.attente)
                 e["selection"], e["panne"] = {"date": time.time(), "traders": liste}, ""
             except Exception as erreur:
                 e["prochain_essai"] = time.time() + 6 * 3600  # chaque essai coûte des requêtes
@@ -888,6 +901,7 @@ class Copieur:
 
     async def passage(self):
         """Un seul tour, pour une tâche planifiée : tout ce qui s'est passé depuis le précédent."""
+        self.attente = ATTENTE["passage"]
         if self.p.neuf:
             await self.dire(self.bonjour())
         await self.choisir_traders()
