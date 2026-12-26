@@ -2,6 +2,7 @@ import asyncio
 import io
 import json
 import time
+import types
 import urllib.error
 
 import pytest
@@ -627,6 +628,11 @@ def test_choisir_traders(bot, monkeypatch):
 
     monkeypatch.setenv("COPIEUR_WALLETS", f"{X}, pas-un-wallet")
     assert "non vérifié" in tour()[0] and noms() == ["W", "X"]
+
+    bot.chercheur = types.SimpleNamespace(e={"etudies": 1234, "espoirs": {}})
+    assert bot.annonce_traders().endswith(f"jour et nuit (déjà étudiés : {c.milliers(1234)}).")
+    bot.chercheur.e["espoirs"][X] = [0, "x"]
+    assert bot.annonce_traders().endswith(f" : {c.milliers(1234)}, prometteurs à revoir : 1).")
 
 
 def test_mode(bot, monkeypatch, tmp_path):

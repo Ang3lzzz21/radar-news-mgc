@@ -41,6 +41,7 @@ ESSAIS_PRIX = 12         # coins dont on relève le vrai prix
 SUIVI = 20, 5, 4         # après 20 coins, on relève 5 vrais prix : si 4 se sont envolés, d'autres bots le copient déjà
 BLOC = 0.216             # durée d'un bloc, en secondes
 REVOIR_J = 45            # jours avant de réexaminer un trader
+ESPOIR_J = 10            # ou moins, s'il lui manque juste quelques preuves : un sur cinq réussit alors, contre un sur cent
 
 
 def solde(tx, wallet, mint, cle):
@@ -103,6 +104,7 @@ class Chercheur:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             self.e = {"vus": {}, "file": [], "etudies": 0}
+        self.e.setdefault("espoirs", {})  # {wallet: [jour où le revoir, pseudo]}
 
     def sauver(self):
         limite = time.time() / 86400 - REVOIR_J
@@ -146,6 +148,9 @@ class Chercheur:
 
     def suivant(self):
         """(wallet, nom) du prochain trader à étudier. None si le tirage n'a rien donné."""
+        for wallet, (jour, nom) in self.e["espoirs"].items():
+            if jour <= time.time() / 86400:
+                return wallet, nom
         for wallet, nom in self.candidats():
             if not self.deja_vu(wallet):
                 return wallet, nom
@@ -238,7 +243,8 @@ class Chercheur:
         return dollars
 
     def etudier(self, wallet):
-        """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement)."""
+        """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, note pour le classement). La note d'un
+        trader refusé est positive s'il est prometteur et qu'il lui manque seulement des preuves."""
         self.offres.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
         self.releves.clear()
         toutes = self.mouvements(wallet)
@@ -281,11 +287,12 @@ class Chercheur:
                 if self.trop_suivi(positions):
                     return False, "le prix monte trop vite après lui", 0
         positions = self.copiables(trades)
+        gains = self.gains(positions) if len(positions) >= ETAPES[0][0] else []
+        espoir = max(0.0, statistics.mean(gains) - erreur_type(gains)) if gains else 0
         if len(positions) < COINS_MIN:
-            return False, f"trop peu de coins gardés assez longtemps ({len(positions)})", 0
-        gains = self.gains(positions)
+            return False, f"trop peu de coins gardés assez longtemps ({len(positions)})", espoir
         if not solide(gains):
-            return False, texte(gains), 0
+            return False, texte(gains), espoir
         crees = sum(t.get("dev") == wallet for fiches in c.par_paquets(
             "/tokens/v2/search", "query", [p["mint"] for p in positions], 100) for t in fiches)
         if crees > 0.1 * len(positions):
@@ -374,10 +381,16 @@ class Chercheur:
             bon, resultat, note = False, f"non vérifié ({e})", 0
         except Exception as e:  # des données inattendues sur un wallet ne bloquent pas les autres
             bon, resultat, note = False, f"non vérifié ({e!r})", 0
-        self.e["vus"][wallet[:12]] = int(time.time() / 86400)
+        aujourdhui = int(time.time() / 86400)
+        self.e["vus"][wallet[:12]] = aujourdhui
         self.e["etudies"] += 1
+        self.e["espoirs"].pop(wallet, None)
+        espoir = note > 0 and not bon
+        if espoir:
+            self.e["espoirs"][wallet] = [aujourdhui + ESPOIR_J, nom]
         self.sauver()
-        print(f"{'✅' if bon else '❌'} {nom} : {resultat}", flush=True)
+        print(f"{'✅' if bon else '❌'} {nom} : {resultat}"
+              + (f". Prometteur, à revoir dans {ESPOIR_J} jours" if espoir else ""), flush=True)
         return {"wallet": wallet, "nom": nom, "resultat": resultat, "note": note, "depuis": time.time()} if bon else None
 
 

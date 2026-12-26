@@ -300,6 +300,32 @@ def test_qui_etudier(chaine, x, monkeypatch, capsys):
         x.suivant()
 
 
+def test_prometteur(chaine, x, capsys):
+    """Un trader refusé qui a l'air bon, mais avec trop peu de coins, est revu dix jours plus tard."""
+    h.CANDIDATS.write_text(f"{BON} toto\n{NUL}")
+    x.fichier.write_text('{"vus": {}, "file": [], "etudies": 0}')  # écrit par une version plus ancienne
+    x = h.Chercheur(x.fichier)
+    chaine.coins, chaine.fois = 22, [4.0, .5, 1.5]
+    assert x.etudier(BON)[1] == "trop peu de coins gardés assez longtemps (22)"
+    assert x.tour() is None and "❌ toto : trop peu de coins gardés assez longtemps (22). Prometteur" in capsys.readouterr().out
+    chaine.fois = [1.5, .5]                             # celui-ci perd un peu : aucun espoir
+    assert x.suivant() == (NUL, NUL) and x.tour() is None and list(x.e["espoirs"]) == [BON]
+    assert "Prometteur" not in capsys.readouterr().out
+
+    chaine.fomo = [{"signature": "f", "err": None}]
+    chaine.txs["f"] = chaine.tx("f", BON, "M" * 44, time.time(), 1, 500, 5 * 10**8, 1e-6, solde=5000)
+    assert x.suivant() is None                          # déjà vu : le hasard ne le ramène pas avant l'heure
+    x.e["espoirs"][BON][0] -= h.ESPOIR_J
+    x.sauver()
+    x = h.Chercheur(x.fichier)
+    assert x.suivant() == (BON, "toto")
+    chaine.coins, chaine.fois = 26, [4.0, .5, 1.5]
+    assert x.tour()["nom"] == "toto" and x.e["espoirs"] == {}
+    x.e["espoirs"][BON] = [0, "toto"]                   # revu, et décevant cette fois
+    chaine.fois = [.9]
+    assert x.tour() is None and x.e["espoirs"] == {}
+
+
 def test_pannes(chaine, x, capsys):
     """Une panne courte ne perd rien ; un wallet impossible à lire ne bloque pas les autres."""
     h.CANDIDATS.write_text(BON)

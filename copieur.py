@@ -1137,9 +1137,11 @@ class Copieur:
                     "\n   💰 copié avec ton argent" if self.p.e["reel"]["etat"] == "actif" else "")
                     + f"\n   <code>{t['wallet']}</code>")
         lignes += [f"• <code>{w}</code> (ajouté par toi, non vérifié)" for w in sorted(wallets_manuels())[:20]]
-        etudies = self.chercheur.e["etudies"] if self.chercheur else 0
+        etudies = f"déjà étudiés : {milliers(self.chercheur.e['etudies'])}" if self.chercheur else ""
+        if self.chercheur and self.chercheur.e["espoirs"]:
+            etudies += f", prometteurs à revoir : {len(self.chercheur.e['espoirs'])}"
         return ("🔎 <b>Traders suivis</b>\n" + "\n".join(lignes) if lignes else AUCUN) + (
-            f"\nJ'en cherche d'autres jour et nuit (déjà étudiés : {milliers(etudies)})." if self.chercheur else "")
+            f"\nJ'en cherche d'autres jour et nuit ({etudies})." if self.chercheur else "")
 
     async def boucle_recherche(self):
         """Étudie un trader après l'autre, sans fin et sans gêner la copie."""
