@@ -106,6 +106,7 @@ PAUSES_RECHERCHE = 0.5, 0.5, 1, 1, 2, 3, 5, 7  # secondes entre deux recherches 
 RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
 ARCHIVES = 60            # secondes laissées à Solana quand il doit fouiller ses archives
 SILENCE_MAX = 600        # secondes sans réponse de Solana avant de prévenir sur Telegram
+PERIODES = ("24 heures", 1), ("7 jours", 7), ("30 jours", 30)  # du bilan, de la plus courte à la plus longue
 
 # Vrai argent : éteint tant qu'on ne l'allume pas depuis Telegram.
 PART_REELLE = 0.10       # part de son argent mise sur chaque achat
@@ -449,6 +450,9 @@ class Portefeuille:
             s.setdefault("carres", s["parts"] ** 2)
         for r in self.e["reperes"].values():
             r.setdefault("trade", r["heure"])
+        if "ventes" not in self.e:  # [heure, gain, en vrai ou non]. Avant, seuls les totaux étaient gardés : ils comptent
+            avant = sum(x["gain"] for x in [*self.e["traders"].values(), *self.positions.values()])  # comme une vente
+            self.e["ventes"] = [[time.time(), avant, False]] if avant else []
         liste = json.loads(TRADERS.read_text(encoding="utf-8"))
         if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
             self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]}, endormis=[])
@@ -525,6 +529,8 @@ class Portefeuille:
         p["quantite"] -= quantite
         p["cout"] -= cout
         p["gain"] += gain
+        self.e["ventes"] = [v for v in self.e["ventes"] if v[0] > time.time() - PERIODES[-1][1] * 86400] + [
+            [time.time(), gain, p["reel"]]]
         if p["quantite"] <= 0:
             s = compte["traders"].setdefault(p["trader"], {
                 "copies": 0, "gagnantes": 0, "gain": 0.0, "parts": 0.0, "carres": 0.0})
@@ -579,8 +585,8 @@ class Portefeuille:
         return next((t["nom"] for t in self.e["selection"]["traders"] + self.e["trouves"] if t["wallet"] == wallet),
                     court(wallet))
 
-    def bilan(self, valeurs, reel=False):
-        """`valeurs` : SOL qu'on recevrait en vendant chaque position maintenant."""
+    def bilan(self, valeurs, reel=False, sol=0):
+        """`valeurs` : SOL qu'on recevrait en vendant chaque position maintenant. `sol` : dollars pour un SOL."""
         valeurs = {cle: v for cle, v in valeurs.items() if self.positions[cle]["reel"] == reel}
         ouvert = sum(valeurs.values())
         if reel:
@@ -590,10 +596,20 @@ class Portefeuille:
         total = libre + ouvert
         lignes = ["💰 <b>Vrai argent</b>" if reel else "📒 <b>Bilan du copieur (argent fictif)</b>",
                   f"{'Déposé' if reel else 'Départ'} : {depart:.2f} SOL",
-                  f"Aujourd'hui : {total:.2f} SOL" + (f" ({total / depart - 1:+.1%})" if depart else ""),
+                  f"Maintenant : {total:.2f} SOL{dollars(total, sol)}"
+                  + (f", soit {total / depart - 1:+.1%}" if depart else ""),
                   f"Copies en cours : {len(valeurs)} (valeur {ouvert:.2f} SOL)"]
+        ventes = [(time.time() - heure, gain) for heure, gain, vrai in self.e["ventes"] if vrai == reel]
+        if ventes:
+            lignes.append("\n<b>Gagné ou perdu en vendant</b>")
+            for nom, jours in PERIODES:
+                gains = [gain for age, gain in ventes if age < jours * 86400]
+                lignes.append(f"• {nom} : " + (
+                    f"{sum(gains):+.3f} SOL{dollars(sum(gains), sol, '+')}" if gains else "aucune vente"))
+        if compte["traders"]:
+            lignes.append("\n<b>Trader par trader</b>")
         for w, s in sorted(compte["traders"].items(), key=lambda x: -x[1]["gain"])[:30]:
-            lignes.append(f"• {radar.esc(self.nom(w))} : {s['gain']:+.3f} SOL, "
+            lignes.append(f"• {radar.esc(self.nom(w))} : {s['gain']:+.3f} SOL{dollars(s['gain'], sol, '+')}, "
                           f"copies gagnantes : {s['gagnantes']} sur {s['copies']}")
         return "\n".join(lignes)
 
@@ -618,6 +634,12 @@ def jeton(cle):
 
 def milliers(n):
     return f"{n:,.0f}".replace(",", " ")
+
+
+def dollars(sol, prix, signe=""):
+    """« (6 $) » après une somme en SOL, ou rien si on ne connaît pas encore le prix du SOL."""
+    usd = round(sol * prix, 2) + 0.0  # + 0.0 : jamais « -0.00 »
+    return f" ({usd:{signe}.{0 if abs(usd) >= 10 else 2}f} $)" if prix else ""
 
 
 def duree(secondes):
@@ -922,7 +944,8 @@ class Copieur:
                 return await self._achat_rate(mint, symbole)
         # Sans attendre Telegram : le trader a peut-être déjà revendu.
         self.lancer(self.dire(
-            f"🟢 <b>Achat {'en vrai' if reel else 'fictif'} de {radar.esc(symbole)}</b> : {mise:.4g} SOL\n"
+            f"🟢 <b>Achat {'en vrai' if reel else 'fictif'} de {radar.esc(symbole)}</b> : {mise:.4g} SOL"
+            f"{dollars(mise, self.sol_usd[1])}\n"
             f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
             f"il y a {duree(time.time() - heure)}\n"
             f"Prix : {hausse:+.0%} par rapport au sien. "
@@ -1118,14 +1141,15 @@ class Copieur:
 
     def _solder(self, cle, quantite, recu, raison):
         p = self.p.positions[cle]
-        symbole, tout = p["symbole"], quantite == p["quantite"]
+        symbole, tout, cout = p["symbole"], quantite == p["quantite"], p["cout"] * quantite / p["quantite"]
         gain = self.p.vendre(cle, quantite, recu)
         if tout:
             self.valeurs.pop(cle, None)
         libre = self.p.argent_reel()[0] if p["reel"] else self.p.e["solde"]
         self.lancer(self.dire(
             f"{'✅' if gain > 0 else '🔴'} <b>Vente {'en vrai' if p.get('reel') else 'fictive'} de "
-            f"{radar.esc(symbole)}</b>{'' if tout else ' (en partie)'} : {gain:+.4f} SOL\n"
+            f"{radar.esc(symbole)}</b>{'' if tout else ' (en partie)'} : {gain:+.4f} SOL"
+            f"{dollars(gain, self.sol_usd[1], '+')}{f', soit {gain / cout:+.0%}' if cout > 0 else ''}\n"
             f"Acheté comme {radar.esc(self.p.nom(p['trader']))}. Raison : {raison}.\n"
             f"Disponible : {libre:.3f} SOL", silence=not p["reel"]))
 
@@ -1179,15 +1203,20 @@ class Copieur:
 
     def bilan(self):
         reel = self.p.e["reel"]
-        return (self.bilan_reel() + "\n\n" if reel["lamports"] or reel["traders"] else "") + self.p.bilan(self._valeurs())
+        return (self.bilan_reel() + "\n\n\n" if reel["lamports"] or reel["traders"] else "") + self.p.bilan(
+            self._valeurs(), sol=self.sol_usd[1])
 
     def bilan_reel(self):
-        return self.p.bilan(self._valeurs(), reel=True)
+        return self.p.bilan(self._valeurs(), reel=True, sol=self.sol_usd[1])
 
     def _valeurs(self):
         return {cle: self.valeurs.get(cle, p["cout"]) for cle, p in self.p.positions.items()}
 
     def bilan_actuel(self):
+        try:
+            self.sol_usd = time.time(), coter(SOL, USDC, LAMPORTS) / 1e6
+        except ErreurApi:
+            pass  # sans les dollars
         for cle, p in self.p.positions.items():
             try:
                 self.valeurs[cle] = net(coter(jeton(cle), SOL, p["quantite"]))

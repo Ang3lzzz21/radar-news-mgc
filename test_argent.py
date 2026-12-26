@@ -375,7 +375,8 @@ def test_du_depot_au_retrait(banque, monkeypatch):
     jouer(b, banque, tx(1, 5 * 10**5, 0))
     assert not b.p.positions and juste(b, banque) and reel["traders"][W]["gagnantes"] == 1
     assert reel["traders"][W]["parts"] == pytest.approx(1.0, abs=.02) and b.p.e["traders"][W]["copies"] == 1
-    assert "Vrai argent" in ecrire(b, "/bilan")[0] and "Aujourd'hui : 1.15 SOL (+9.8%)" in b.messages[0]
+    assert "Vrai argent" in ecrire(b, "/bilan")[0] and "Maintenant : 1.15 SOL (115 $), soit +9.8%" in b.messages[0]
+    assert "• 24 heures : +0.10" in b.messages[0].split("argent fictif")[0] and sum(v[2] for v in b.p.e["ventes"]) == 2
 
     banque.prix[M] = 1000.0
     jouer(b, banque, tx(**ACHAT))

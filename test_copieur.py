@@ -238,8 +238,45 @@ def test_achat_puis_ventes(bot, monkeypatch):
     s = bot.p.e["traders"][W]
     assert s["gagnantes"] == 1 and s["carres"] == pytest.approx(s["parts"] ** 2) and s["parts"] == pytest.approx(.93, abs=.01)
     assert c.Portefeuille(bot.p.fichier).e == bot.p.e
-    assert "&lt;Toto&gt; : +0.093 SOL, copies gagnantes : 1 sur 1" in bot.bilan()
-    assert "10.09 SOL (+0.9%)" in bot.bilan()
+    assert "&lt;Toto&gt; : +0.093 SOL (+9.30 $), copies gagnantes : 1 sur 1" in bot.bilan()
+    assert "10.09 SOL (1009 $), soit +0.9%" in bot.bilan()
+    assert "0.1 SOL (10 $)\n" in bot.messages[0] and ", soit +9" in bot.messages[1]
+    assert "Vente fictive de XYZ</b> : +0.0" in bot.messages[2] and " $), soit +9" in bot.messages[2]
+
+
+def test_bilan_par_periode(bot, monkeypatch, tmp_path):
+    """Ce qui a été gagné ou perdu en vendant : sur 24 heures, 7 jours et 30 jours, le vrai argent à part."""
+    def lignes(texte):
+        return [ligne[2:] for ligne in texte.splitlines() if ligne.startswith("• ")]
+    assert "24 heures" not in bot.bilan() and "Trader par trader" not in bot.bilan()  # encore rien vendu
+    il_y_a = [time.time() - 86400 * j for j in (0.9, 1.1, 6.9, 7.1, 29.9, 30.1)]
+    bot.p.e["ventes"] = [[t, 0.5 ** n, False] for n, t in enumerate(il_y_a)] + [[il_y_a[1], -3.0, True]]
+    assert lignes(bot.p.bilan({})) == ["24 heures : +1.000 SOL", "7 jours : +1.750 SOL", "30 jours : +1.938 SOL"]
+    assert lignes(bot.p.bilan({}, reel=True, sol=60)) == [
+        "24 heures : aucune vente", "7 jours : -3.000 SOL (-180 $)", "30 jours : -3.000 SOL (-180 $)"]
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    bot.prix = 500.0
+    jouer(bot, monkeypatch, tx(1, 10**6, 5 * 10**5), tx(1, 5 * 10**5, 0))
+    ventes, perte = bot.p.e["ventes"], bot.p.e["traders"][W]["gain"]
+    assert len(ventes) == 8 and il_y_a[5] not in [v[0] for v in ventes]  # la plus vieille est oubliée
+    assert sum(v[1] for v in ventes[-2:]) == pytest.approx(perte) and perte < -.04 and not ventes[-1][2]
+    assert "Vente fictive" in bot.messages[-1] and "$), soit -5" in bot.messages[-1]
+
+    # Un bot plus ancien ne notait que les totaux : ils comptent comme une vente faite maintenant.
+    ancien = json.loads(json.dumps(bot.p.e))
+    del ancien["ventes"]
+    ancien["positions"] = {F: {"trader": W, "cout": .05, "mise": .1, "reel": False, "gain": .02}}  # à moitié vendu
+    (tmp_path / "ancien.json").write_text(json.dumps(ancien))
+    (_, gain, vrai), = c.Portefeuille(tmp_path / "ancien.json").e["ventes"]
+    assert gain == pytest.approx(perte + .02) and vrai is False
+    ancien["traders"], ancien["positions"] = {}, {}
+    (tmp_path / "ancien.json").write_text(json.dumps(ancien))
+    assert c.Portefeuille(tmp_path / "ancien.json").e["ventes"] == []
+
+
+def test_dollars():
+    assert [c.dollars(*x) for x in ((1, 0), (1, 60.4), (.1, 60.4), (.1, 60.4, "+"), (-.5, 60.4, "+"), (-1e-6, 60.4, "+"))] == [
+        "", " (60 $)", " (6.04 $)", " (+6.04 $)", " (-30 $)", " (+0.00 $)"]
 
 
 def test_refus(bot, monkeypatch, capsys):
