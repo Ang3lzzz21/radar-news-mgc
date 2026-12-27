@@ -154,6 +154,8 @@ Attention à xGCX…Xmkg, AKzv…jgjZ, 6K9g…EUDu, Dgv3…tJKT et 98Vk…AmdQ :
 
 Il ne les copie que si le coin est encore petit : 200 SOL de valeur totale au plus, soit environ 12 000 $. Plus on achète ces coins bas, plus on gagne : sur dix wallets qui y jouent, les copies ont rapporté 57 % en moyenne sous 130 SOL, 14 % entre 130 et 200 SOL, et fait perdre 10 % au-dessus. Leurs notes, dans le tableau, tiennent compte de cette limite.
 
+Il les revend dès que le coin vaut 280 SOL, soit environ 17 000 $, même si le trader garde les siens. En décembre 2026, dix de ces coins sur dix-sept ont plafonné entre 300 et 351 SOL, et deux seulement sont montés plus haut : attendre rapporte peu, et ils peuvent s'effondrer à tout moment. Sur 374 copies relues, vendre là aurait rapporté 3 % de plus par copie en moyenne.
+
 Derrière xGCX…Xmkg, il y a une seule personne et au moins quinze wallets, qui envoient tous leur argent au même compte d'échange. Elle a acheté presque tous les coins de cette équipe depuis juillet 2026, le plus souvent dans la minute qui suit leur naissance : elle en fait peut-être partie. Son passé est donc bien plus long que celui de ce wallet, ouvert en novembre : la copier aurait rapporté chaque mois depuis juillet. Rien ne dit que cette équipe continuera pareil. Comme cette personne change souvent de wallet, le bot sait chercher le suivant (point 4, plus bas).
 
 Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, le bot en fait deux copies fictives, et chacune est vendue quand le sien vend. Avec du vrai argent, il n'achète jamais deux fois le même coin en même temps.

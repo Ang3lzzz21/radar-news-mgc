@@ -81,8 +81,10 @@ TRADERS_MAX = reglage("COPIEUR_TRADERS_MAX", 10)       # suivis en même temps, 
 SOUPLES_MAX = 5          # dont tant de « souples » au plus : ils achètent les mêmes coins, et perdent ou s'arrêtent ensemble
 LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_SOL", 40.0)  # SOL ; un coin qui vient de naître en a 30
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
-CAP_SOUPLE = 200         # SOL : la limite pour les « souples ». Leurs coins retombent d'un coup, souvent vers 280 : plus on
-                         # achète bas, plus on gagne (+25 % sur 407 copies en dessous, −10 % sur 79 au-dessus)
+CAP_SOUPLE = 200         # SOL : la limite pour les « souples ». Leurs coins dépassent rarement 350 : plus on achète bas,
+                         # plus on gagne (+25 % sur 407 copies en dessous, −10 % sur 79 au-dessus)
+CIBLE_SOUPLE = 280       # SOL : à cette valeur, on les revend sans attendre le trader. En décembre, dix sur dix-sept ont
+                         # plafonné entre 300 et 351 : attendre rapporte peu, et ils s'effondrent sans prévenir
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
 JEUNE = 900              # secondes : un coin déjà sur le grand marché à cet âge est monté trop vite
@@ -403,6 +405,11 @@ def trop_vite(t, heure):
     return bool(naissance and passage and passage <= heure < min(naissance) + JEUNE)
 
 
+def offre_totale(t):
+    """Combien d'unités de ce token existent. Zéro si Jupiter ne le dit pas."""
+    return (t.get("circSupply") or 0) * 10 ** (t.get("decimals") or 0)
+
+
 def refus_token(t, sol, souple=False, prix=0):
     """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus. `sol` : dollars pour un SOL.
     `prix` : celui du trader, en SOL par unité.
@@ -424,7 +431,7 @@ def refus_token(t, sol, souple=False, prix=0):
     if audit.get("freezeAuthorityDisabled") is not True:
         return "le créateur peut geler la revente"
     if souple:
-        valeur = prix * (t.get("circSupply") or 0) * 10 ** (t.get("decimals") or 0)
+        valeur = prix * offre_totale(t)
         return f"coin déjà monté ({milliers(valeur * sol)} $)" if valeur > CAP_SOUPLE else ""
     if createur > CREATEUR_MAX:
         return f"le créateur détient encore {createur:.0f} % des tokens"
@@ -518,8 +525,9 @@ class Portefeuille:
             return "perte maximale du jour atteinte"
         return ""
 
-    def acheter(self, mint, symbole, trader, quantite, cout=None):
-        """`cout` : ce que l'achat a coûté en vrai. Sans lui, l'achat est fictif."""
+    def acheter(self, mint, symbole, trader, quantite, cout=None, offre=0):
+        """`cout` : ce que l'achat a coûté en vrai. Sans lui, l'achat est fictif.
+        `offre` : combien d'unités du coin existent, si on doit le revendre à CIBLE_SOUPLE."""
         reel = cout is not None
         if not reel:
             cout = MISE + FRAIS_ORDRE
@@ -527,6 +535,7 @@ class Portefeuille:
         self.positions[mint if reel else f"{mint}:{trader}"] = {
             "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
             "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
+            "offre": offre,
             "reste": 1.0,    # part que le trader garde depuis notre dernière vente
             "echecs": 0,     # cotations « aucune route » de suite
             "absences": 0}   # contrôles de suite où le trader n'a plus le token
@@ -954,9 +963,10 @@ class Copieur:
                     print(f"Achat ignoré {mint} ({court(wallet)}) : {raison}", flush=True)
                 return True
             symbole = infos.get("symbol") or court(mint)
+            offre = offre_totale(infos) if self.p.souple(wallet) else 0
             if not reel:
-                self.p.acheter(mint, symbole, wallet, quantite)
-            elif await self.ordre_reel(mint, pret, sens="achat", symbole=symbole, trader=wallet):
+                self.p.acheter(mint, symbole, wallet, quantite, offre=offre)
+            elif await self.ordre_reel(mint, pret, sens="achat", symbole=symbole, trader=wallet, offre=offre):
                 p = self.p.positions[mint]
                 mise, hausse = p["cout"], p["cout"] / p["quantite"] / prix - 1  # ce qu'on a vraiment payé
             else:
@@ -1074,7 +1084,7 @@ class Copieur:
         del reel["ordres"][cle]
         if o["sens"] == "achat":
             self.rates.pop(cle, None)
-            self.p.acheter(cle, o["symbole"], o["trader"], unites, cout=-recu)
+            self.p.acheter(cle, o["symbole"], o["trader"], unites, cout=-recu, offre=o.get("offre", 0))
         elif o["sens"] == "vente":
             self._solder(cle, o["quantite"], recu, o["raison"])
         self.p.sauver()
@@ -1207,6 +1217,8 @@ class Copieur:
                 await self._vendre(cle, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
             elif self.valeurs[cle] >= GAIN_MAX * p["cout"]:
                 await self._vendre(cle, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
+            elif self.valeurs[cle] / p["quantite"] * p.get("offre", 0) >= CIBLE_SOUPLE:
+                await self._vendre(cle, 1, f"le coin vaut {CIBLE_SOUPLE} SOL, et ceux-là montent rarement plus haut")
             elif await self._trader_parti(cle):
                 await self._vendre(cle, 1, "le trader n'a plus ce token")
             else:

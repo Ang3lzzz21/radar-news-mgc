@@ -503,6 +503,22 @@ def test_coins_encore_petits(bot, monkeypatch, capsys):
         assert bool(bot.p.positions) is achete and ("coin déjà monté" in capsys.readouterr().out) is not achete
 
 
+def test_vendu_avant_sa_chute(bot, monkeypatch):
+    """Les coins des traders « souples » plafonnent, puis s'effondrent : on les vend à 280 SOL de valeur, sans les attendre."""
+    monkeypatch.setattr(c, "infos_token", lambda m: {**BON, "circSupply": 125, "decimals": 6})  # 125 SOL à son achat
+    for souple in False, True:
+        bot.p.e["selection"]["traders"][0]["souple"], bot.prix = souple, 1000.0
+        jouer(bot, monkeypatch, tx(**ACHAT))
+        bot.prix = 2100.0
+        surveiller(bot)
+        assert bot.p.positions[F]["offre"] == (125 * 10**6 if souple else 0)
+        bot.prix = 2300.0
+        surveiller(bot)
+        assert (F in bot.p.positions) is not souple
+        jouer(bot, monkeypatch, tx(1, 10**6, 0))
+    assert "Raison : le coin vaut 280 SOL" in bot.messages[-1]
+
+
 def test_entourage(bot, monkeypatch):
     """Chaque achat d'un trader suivi, copié ou non, sert à la recherche : qui d'autre achète ce coin ?"""
     notes = []

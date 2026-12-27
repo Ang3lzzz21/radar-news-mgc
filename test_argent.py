@@ -512,6 +512,19 @@ def test_vrai_achat_malgre_les_essais(b, banque, capsys):
     assert "Copies en cours : 0" in b.bilan_reel() and "Copies en cours : 2" in b.bilan()
 
 
+def test_vendu_avant_sa_chute(b, banque, monkeypatch):
+    """Un vrai coin de trader « souple » est vendu à 280 SOL de valeur, même si le bot a redémarré depuis l'achat."""
+    b.p.e["selection"]["traders"][0]["souple"] = True
+    monkeypatch.setattr(c, "infos_token", lambda m: {**BON, "circSupply": 125, "decimals": 6})  # 125 SOL à l'achat
+    jouer(b, banque, tx(**ACHAT))
+    b = demarrer(banque, monkeypatch)
+    banque.prix[M] = 2100.0
+    surveiller(b)
+    assert b.p.positions[M]["offre"] == 125 * 10**6 and juste(b, banque)
+    banque.prix[M] = 2400.0
+    assert "le coin vaut 280 SOL" in surveiller(b)[0] and not b.p.positions and juste(b, banque)
+
+
 def test_frais_plafonnes(b, banque):
     """Même pour une petite mise et quand Jupiter en demande beaucoup, les frais restent sous 5 %."""
     banque.priorite = SOL // 100
