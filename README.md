@@ -131,20 +131,19 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 ### Qui il suit
 
-Plus de 9 000 wallets ont été passés au crible, et une centaine examinés coin par coin. **Aucun n'a encore fait ses preuves.** Le copieur suit les dix plus prometteurs, tous en argent fictif pour commencer. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre (un peu plus que les frais mesurés) et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
+Plus de 28 000 wallets ont été passés au crible, et les trades de 21 000 d'entre eux relus, au moins en partie. **Aucun n'a encore fait ses preuves.** Le copieur suit les plus prometteurs, dix au plus, tous en argent fictif pour commencer. Les places libres vont à ceux qu'il trouve lui-même. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre (un peu plus que les frais mesurés) et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes | Chances d'être vraiment bon |
 |---|---|---|---|---|
 | xGCX…Xmkg, avec ses anciens wallets | 159 | +18 % (entre +10 % et +26 %) | 64 % | 95 % |
-| Dgv3…tJKT | 83 | +17 % (entre +5 % et +29 %) | 57 % | 69 % |
-| miloshquant | 55 | +27 % (entre +9 % et +45 %) | 45 % | 56 % |
-| AKzv…jgjZ | 56 | +22 % (entre +4 % et +40 %) | 61 % | 23 % |
-| 6K9g…EUDu | 27 | +24 % (entre +5 % et +43 %) | 70 % | 17 % |
-| ALxK…yK19 | 98 | +7 % (entre −2 % et +16 %) | 41 % | 12 % |
-| AloneEarly | 36 | +13 % (entre −6 % et +32 %) | 50 % | 2 % |
-| BaaF…gKoG | 32 | +17 % (entre −7 % et +40 %) | 34 % | 2 % |
-| HSvv…Exmq | 31 | +10 % (entre −5 % et +25 %) | 42 % | 2 % |
-| CGK8…EQDH | 32 | +12 % (entre −7 % et +32 %) | 34 % | 2 % |
+| AKzv…jgjZ | 56 | +23 % (entre +5 % et +41 %) | 61 % | 8 % |
+| miloshquant | 49 | +24 % (entre +5 % et +43 %) | 49 % | 7 % |
+| ALxK…yK19 | 143 | +6 % (entre −1 % et +13 %) | 47 % | 3 % |
+| 6K9g…EUDu | 30 | +20 % (entre +1 % et +39 %) | 67 % | 3 % |
+| Dgv3…tJKT | 73 | +11 % (entre −1 % et +23 %) | 52 % | 2 % |
+| 2CaG…76gF, avec son ancien wallet | 45 | +16 % (entre −2 % et +34 %) | 42 % | 2 % |
+| J7nr…hNPZ | 84 | +10 % (entre −3 % et +23 %) | 32 % | 1 % |
+| 4CdL…jLF7 | 14 | +64 % (entre +9 % et +119 %) | 50 % | 1 % |
 
 **Ne regardez que la dernière colonne.** En choisissant les meilleurs parmi des milliers, on choisit surtout les plus chanceux : leurs gains passés sont trop beaux. « Vraiment bon » veut dire qu'on gagnerait au moins 2 % par copie en le copiant longtemps. C'est très rare : copier un gros trader de fomo pris au hasard fait perdre 20 % par copie en moyenne (6 200 traders et 330 000 copies relus), et le bot suppose qu'un sur deux mille est vraiment bon. Chaque copie connue fait ensuite monter ou descendre ses chances à lui, sans jamais dépasser 95 % : même le meilleur passé ne dit pas si un trader va changer.
 
@@ -167,7 +166,7 @@ Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, 
 Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : tous les trades de fomo sont publics, inscrits sur la blockchain Solana.
 
 1. Il étudie un trader après l'autre :
-   - une fois sur deux, un wallet qui achète souvent les mêmes coins que les traders suivis, au même moment : à chaque achat d'un trader suivi, il relève qui a acheté ce coin juste avant et juste après lui, et retient les wallets vus sur trois coins. Il saute ceux qui achètent aux mêmes secondes qu'un trader déjà connu : c'est sans doute la même personne. Trois des dix traders du tableau ont été trouvés ainsi ;
+   - une fois sur deux, un wallet qui achète souvent les mêmes coins que les traders suivis, au même moment : à chaque achat d'un trader suivi, il relève qui a acheté ce coin juste avant et juste après lui, et retient les wallets vus sur trois coins. Il saute ceux qui achètent aux mêmes secondes qu'un trader déjà connu : c'est sans doute la même personne. Trois des traders du tableau ont été trouvés ainsi ;
    - sinon, d'abord ceux de `listes/candidats.txt`, les plus prometteurs, puis des wallets tirés au hasard parmi ceux qui viennent de faire un trade d'au moins 100 $, avec au moins 1 000 $ sur leur compte. Il saute ceux qui ont déjà été étudiés sans succès (`listes/deja_lus.txt`).
 2. Il refait les copies de ses anciens coins, sauf ceux que le bot aurait refusés (trop gros, trop petits, montés trop vite), et sauf le coin gagnant qui l'a fait remarquer : parmi des milliers d'acheteurs, beaucoup ont juste eu de la chance. Il s'arrête dès que ses chances d'être vraiment bon deviennent trop faibles : cinq à dix coins suffisent presque toujours, et moins encore s'il achète plusieurs coins par jour, car les bons en achètent rarement plus d'un. Pour les autres, il relève les vrais prix cinq secondes après leurs derniers trades, puis remonte plus loin dans leur passé : un trader peut sembler excellent depuis trois semaines, et n'avoir rien gagné avant. Il garde ceux qui ont encore au moins 1 % de chances. C'est peu, mais vingt fois plus qu'un inconnu. S'il en manque un peu, il revoit le trader dix jours plus tard.
 3. Il l'essaie ensuite **en argent fictif**. Dix traders sont suivis au plus : ceux qui ont le plus de chances d'être vraiment bons. Un trader qui réussit son essai peut être copié avec du vrai argent : c'est bon signe, pas une garantie. Il laisse sa place si un autre a nettement plus de chances que lui, si les siennes ont presque disparu après 15 copies, ou s'il ne trade plus depuis deux semaines.
