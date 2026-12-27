@@ -120,7 +120,7 @@ Dans Settings, puis Secrets and variables, puis Actions, onglet **Variables**, p
 
 | | Rapide : petit serveur | Gratuit : GitHub Actions |
 |---|---|---|
-| Copie le trader après | 2 à 4 secondes | environ 25 minutes |
+| Copie le trader après | 1 à 3 secondes | environ 25 minutes |
 | Prix | [4 $ par mois](https://www.digitalocean.com/pricing/droplets), ou 0 $ sur un ordinateur qui reste allumé | 0 $ |
 | Traders copiés au départ | dix, tous à l'essai | miloshquant |
 | Achats au départ | environ 5 par jour | environ 1 par semaine |
@@ -182,7 +182,7 @@ Les vraiment bons sont très rares : il peut se passer des semaines entre deux t
 
 ### Fonctionnement
 
-- **Vitesse** : Solana prévient le bot lui-même, une à trois secondes après chaque trade d'un trader suivi. Le bot regarde aussi leurs comptes chaque seconde et relit leurs trades toutes les minutes environ : si un de ces trois chemins tombe en panne, les autres prennent le relais. Chaque message d'achat dit combien de temps après le trader le bot a acheté.
+- **Vitesse** : le bot regarde deux fois par seconde si le compte d'un trader suivi vient de bouger, et voit ses trades une à trois secondes après lui. Solana le prévient aussi lui-même (une alerte rapide, mais en retard quand il est débordé), et le bot relit leurs trades toutes les minutes environ : si un de ces trois chemins tombe en panne, les autres prennent le relais. Chaque message d'achat dit combien de temps après le trader le bot a acheté.
 - **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si c'est son premier achat de ce coin (en racheter rapporte moins), s'il y a mis au moins 5 $, s'il garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 40 SOL de liquidité, soit environ 2 400 $, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, sauf pour les quatre traders ci-dessus, dont les coins doivent valoir 200 SOL au plus, revente possible, et pas « monté trop vite »).
 - **Tout petit achat** : quand un trader met moins de 5 $, il ne fait que tester. Le bot ne le copie pas : chez les mêmes traders, ces achats rapportent 9 % de moins par copie que les autres.
 - **Coin monté trop vite** : il a quitté sa plateforme de lancement pour le grand marché dans son premier quart d'heure, et on l'achèterait pendant ce quart d'heure. Le bot le refuse, même si le trader l'achète : sur 3 490 copies relues, ceux-là perdent deux fois plus que les autres (-30 % contre -15 %), et deux sur cinq n'ont jamais été revendus.

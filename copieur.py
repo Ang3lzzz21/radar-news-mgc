@@ -108,9 +108,8 @@ AVANTAGE = 1.5           # pour prendre la place d'un autre, il faut avoir au mo
 ESSAI_J, ESSAI_COPIES = 30, 5  # à l'essai depuis tant de jours avec moins de copies : on ne peut pas le copier
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
 PAUSE_VEILLE = 0.5       # secondes entre deux regards sur les comptes des traders
-PAUSE_AVIS = 1           # la même, quand Solana prévient tout seul
-LIGNE_S = 3600           # secondes avant de rouvrir cette ligne, au cas où elle serait devenue sourde sans le dire
-LIGNE_MIN = 60           # si Solana la coupe après ce temps-là, c'est normal : on la rouvre tout de suite
+LIGNE_S = 3600           # secondes avant de rouvrir la ligne directe, au cas où elle serait devenue sourde
+LIGNE_MIN = 60           # quand Solana est débordé, il la coupe bien avant ce temps-là : elle ne compte pas
 PAUSES_AVIS = 1, 3, 5, 10  # secondes entre deux essais, si une panne empêche de traiter le trade annoncé
 PAUSES_RECHERCHE = 0.5, 0.5, 1, 1, 2, 3, 5, 7  # secondes entre deux recherches du trade qui a fait bouger un compte
 RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
@@ -706,7 +705,7 @@ class Copieur:
         self.valeurs = {}  # {position: SOL qu'on recevrait en la vendant maintenant}
         self.sol_usd = (0, 0)  # (heure, dollars pour un SOL)
         self.muets = set()  # traders dont la liste de trades est illisible en ce moment
-        self.en_ligne = 0   # dernière fois que la ligne ouverte avec Solana marchait
+        self.en_ligne = 0   # dernière fois que la ligne directe avec Solana marchait bien
         self.annonces = {}  # {wallet: bloc de sa dernière transaction annoncée par Solana}
         self.taches = set()
         self.courrier = asyncio.Lock()  # les messages partent un par un, dans l'ordre
@@ -864,10 +863,12 @@ class Copieur:
                                    for s in reversed(nouvelles) if not s.get("err")))
 
         for pause in PAUSES_RECHERCHE:
-            if self.annonces.get(wallet, 0) > bloc:
-                return  # Solana vient de nous le dire lui-même
-            for limite in (1, 2, 4):
+            # Solana l'a déjà annoncé lui-même ? Un dernier regard suffit, au cas où il y aurait eu deux trades.
+            annonce = self.annonces.get(wallet, 0) > bloc
+            for limite in (4,) if annonce else (1, 2, 4):
                 self.lancer(demander(limite))
+            if annonce:
+                return
             try:
                 return await asyncio.wait_for(trouve.wait(), pause)
             except TimeoutError:
@@ -1479,18 +1480,20 @@ class Copieur:
             elif prevenu and silence < 5:
                 prevenu = False
                 self.lancer(self.dire("✅ Solana répond de nouveau."))
-            await asyncio.sleep(PAUSE_AVIS if time.time() - self.en_ligne < 5 else PAUSE_VEILLE)
+            await asyncio.sleep(PAUSE_VEILLE)
 
     async def boucle_avis(self):
-        """Solana nous prévient aussi tout seul, une à trois secondes après chaque trade, même quand il est trop débordé
-        pour donner leurs listes. La veille continue derrière : si cette ligne se coupe, rien n'est perdu."""
+        """Solana nous prévient aussi tout seul, souvent en une à trois secondes, même s'il refuse de donner leurs
+        comptes et leurs listes. Quand il est débordé, il prend du retard puis coupe : la veille ne compte pas dessus."""
         pause = 0
         while True:
             wallets, debut = self.wallets(), time.time()
 
             def continuer():
-                self.en_ligne = time.time()
-                return self.wallets() == wallets and self.en_ligne - debut < LIGNE_S
+                duree = time.time() - debut
+                if duree > LIGNE_MIN:
+                    self.en_ligne = time.time()
+                return self.wallets() == wallets and duree < LIGNE_S
 
             try:
                 if wallets:

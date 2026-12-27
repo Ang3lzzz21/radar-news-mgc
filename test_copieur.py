@@ -711,7 +711,6 @@ def test_veille(bot, monkeypatch):
     bot.messages.clear()
     with monkeypatch.context() as m:
         m.setattr(c, "SILENCE_MAX", 0.05)
-        m.setattr(c, "PAUSE_AVIS", 0.002)
         m.setattr(c, "rpc", lambda *a, **k: demandes.append(a) or (_ for _ in ()).throw(c.ErreurApi("code 503")))
         demandes.clear()
         bot.en_ligne = time.time() + .2
@@ -842,6 +841,7 @@ def test_solana_previent(bot, monkeypatch):
             await dormir(.05)
             bot.traders = {W, "nouveau"}
         if len(appels) == 5:                            # coupée, mais elle avait bien tenu : rouverte tout de suite
+            assert not bot.en_ligne                     # les autres n'ont pas tenu assez pour compter
             monkeypatch.setattr(c, "LIGNE_MIN", 0)
             raise c.avis.Coupee("Solana a raccroché")
         while continuer():
@@ -856,9 +856,8 @@ def test_solana_previent(bot, monkeypatch):
         t = asyncio.create_task(bot.boucle_avis())
         while len(appels) < 6:
             await dormir(.01)
-        ouverte = bot.en_ligne
         await dormir(.03)
-        assert time.time() - bot.en_ligne < 1 and ouverte   # la veille sait qu'elle peut regarder moins souvent
+        assert time.time() - bot.en_ligne < 1               # la veille sait qu'elle marche
         t.cancel()
         await asyncio.gather(*bot.taches)
     asyncio.run(asyncio.wait_for(f(), 5))
@@ -867,13 +866,17 @@ def test_solana_previent(bot, monkeypatch):
     assert appels == [{W}] * 4 + [{W, "nouveau"}] * 2   # une ligne neuve dès que les traders changent
     assert [p for p in pauses if p >= 1] == [5, 10, 20, 1, 1]
 
-    # Son compte a bougé au bloc 2 : Solana vient de le dire, inutile de le lui redemander. Au bloc 3, il n'a rien dit.
+    # Son compte a bougé au bloc 2 : Solana vient de le dire, un seul regard suffit. Au bloc 3, il n'a rien dit.
     demandes = []
-    monkeypatch.setattr(c, "rpc", lambda methode, *a, **k: demandes.append(methode) or [])
-    asyncio.run(bot.regarder(W, 1, W))
-    assert bot.annonces == {W: 2} and not demandes
-    asyncio.run(bot.regarder(W, 2, W))
-    assert len(demandes) == 60
+    monkeypatch.setattr(c, "rpc", lambda methode, *a, **k: demandes.append(a[1]["limit"]) or [])
+
+    async def regarder(bloc):
+        await bot.regarder(W, bloc, W)
+        await asyncio.gather(*bot.taches)
+    asyncio.run(regarder(1))
+    assert bot.annonces == {W: 2} and demandes == [4]
+    asyncio.run(regarder(2))
+    assert len(demandes) == 1 + 60
 
 
 def test_bouges(bot, monkeypatch):
