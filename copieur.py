@@ -110,6 +110,7 @@ CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il en
 PAUSE_VEILLE = 0.5       # secondes entre deux regards sur les comptes des traders
 PAUSE_AVIS = 1           # la même, quand Solana prévient tout seul
 LIGNE_S = 3600           # secondes avant de rouvrir cette ligne, au cas où elle serait devenue sourde sans le dire
+LIGNE_MIN = 60           # si Solana la coupe après ce temps-là, c'est normal : on la rouvre tout de suite
 PAUSES_AVIS = 1, 3, 5, 10  # secondes entre deux essais, si une panne empêche de traiter le trade annoncé
 PAUSES_RECHERCHE = 0.5, 0.5, 1, 1, 2, 3, 5, 7  # secondes entre deux recherches du trade qui a fait bouger un compte
 RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
@@ -1469,11 +1470,13 @@ class Copieur:
             for w in wallets:
                 if (w not in relectures or relectures[w].done()) and time.time() - relus.get(w, 0) > rythme:
                     relus[w], relectures[w] = time.time(), self.lancer(self.rattraper(w))
-            if depuis and not prevenu and time.time() - depuis > SILENCE_MAX:
+            # Tant que la ligne directe marche, on voit quand même les trades.
+            silence = time.time() - max(depuis, self.en_ligne) if depuis else 0
+            if silence > SILENCE_MAX and not prevenu:
                 prevenu = True
                 self.lancer(self.dire("⚠️ Solana ne répond plus : je ne vois plus les trades. "
                                       "Je continue d'essayer."))
-            elif prevenu and not depuis:
+            elif prevenu and silence < 5:
                 prevenu = False
                 self.lancer(self.dire("✅ Solana répond de nouveau."))
             await asyncio.sleep(PAUSE_AVIS if time.time() - self.en_ligne < 5 else PAUSE_VEILLE)
@@ -1494,7 +1497,7 @@ class Copieur:
                     await avis.ecouter(RPC_URL, wallets, self.annoncer, continuer)
                 pause = 0
             except avis.Coupee as e:
-                self.en_ligne, pause = 0, 5 if time.time() - debut > 60 else min(300, 2 * pause or 5)
+                pause = 0 if time.time() - debut > LIGNE_MIN else min(300, 2 * pause or 5)
                 print(f"Ligne directe avec Solana coupée : {e}", flush=True)
             await asyncio.sleep(pause or 1)
 

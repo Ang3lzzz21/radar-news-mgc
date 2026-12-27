@@ -707,8 +707,19 @@ def test_veille(bot, monkeypatch):
         veiller(bot, lambda: len(demandes) > 5)
     assert repere() == "V" and bot.p.positions[F]["quantite"] == reste and chaine.lues == ["A", "V"]
 
-    # Solana ne répond plus ; le trader vend le reste pendant ce temps.
+    # Solana ne répond plus, mais la ligne directe marche encore : on voit toujours les trades, rien à dire.
     bot.messages.clear()
+    with monkeypatch.context() as m:
+        m.setattr(c, "SILENCE_MAX", 0.05)
+        m.setattr(c, "PAUSE_AVIS", 0.002)
+        m.setattr(c, "rpc", lambda *a, **k: demandes.append(a) or (_ for _ in ()).throw(c.ErreurApi("code 503")))
+        demandes.clear()
+        bot.en_ligne = time.time() + .2
+        veiller(bot, lambda: time.time() > bot.en_ligne and len(demandes) > 20)
+        assert not bot.messages
+        bot.en_ligne = 0
+
+    # Solana ne répond plus ; le trader vend le reste pendant ce temps.
     chaine.ajouter("FIN", tx(1, 5 * 10**5, 0))
     with monkeypatch.context() as m:
         m.setattr(c, "SILENCE_MAX", 0.05)
@@ -830,6 +841,9 @@ def test_solana_previent(bot, monkeypatch):
             recu(W, "A", 1)                             # déjà copiée
             await dormir(.05)
             bot.traders = {W, "nouveau"}
+        if len(appels) == 5:                            # coupée, mais elle avait bien tenu : rouverte tout de suite
+            monkeypatch.setattr(c, "LIGNE_MIN", 0)
+            raise c.avis.Coupee("Solana a raccroché")
         while continuer():
             await dormir(.01)
             if len(appels) == 1 and bot.p.positions:
@@ -840,7 +854,7 @@ def test_solana_previent(bot, monkeypatch):
 
     async def f():
         t = asyncio.create_task(bot.boucle_avis())
-        while len(appels) < 5:
+        while len(appels) < 6:
             await dormir(.01)
         ouverte = bot.en_ligne
         await dormir(.03)
@@ -850,8 +864,8 @@ def test_solana_previent(bot, monkeypatch):
     asyncio.run(asyncio.wait_for(f(), 5))
     assert ["Achat" in m for m in bot.messages] == [True, False] and "(en partie)" in bot.messages[1]
     assert chaine.lues.count("V") == 1 and chaine.lues[-1] == "V"
-    assert appels == [{W}] * 4 + [{W, "nouveau"}]       # une ligne neuve dès que les traders changent
-    assert [p for p in pauses if p >= 1] == [5, 10, 20, 1]
+    assert appels == [{W}] * 4 + [{W, "nouveau"}] * 2   # une ligne neuve dès que les traders changent
+    assert [p for p in pauses if p >= 1] == [5, 10, 20, 1, 1]
 
     # Son compte a bougé au bloc 2 : Solana vient de le dire, inutile de le lui redemander. Au bloc 3, il n'a rien dit.
     demandes = []
