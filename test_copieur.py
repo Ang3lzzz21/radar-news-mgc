@@ -770,6 +770,67 @@ def test_achat_vu_apres_la_vente(bot, monkeypatch):
     assert chaine.lues == ["V", "A"] and not bot.p.positions and not bot.messages
 
 
+def test_solana_previent(bot, monkeypatch):
+    """Solana annonce lui-même les trades : on les copie, même s'il ne donne plus aucune liste ni aucun compte."""
+    vite(monkeypatch)
+    monkeypatch.setattr(c, "PAUSES_AVIS", (0.01,) * 50)
+    chaine, appels, pauses = Chaine(monkeypatch), [], []
+    monkeypatch.setattr(c, "rpc", lambda *a, **k: (_ for _ in ()).throw(c.ErreurApi("code 429")))
+    dormir = asyncio.sleep
+
+    async def sleep(secondes, *a):
+        pauses.append(secondes)
+        await dormir(min(secondes, .01))
+
+    async def ecouter(url, wallets, recu, continuer):
+        appels.append(wallets)
+        if len(appels) in (2, 3):                       # deux pannes de suite
+            raise c.avis.Coupee("Solana a raccroché")
+        if len(appels) == 1:
+            chaine.ajouter("A", tx(**ACHAT), age=2)
+            chaine.illisibles = {"A"}                   # il l'annonce, mais on ne peut pas encore la lire
+            recu(W, "A", 1)
+            await dormir(.05)
+            assert not bot.p.positions
+            chaine.illisibles = set()
+        if len(appels) == 4:
+            chaine.ajouter("V", tx(1, 10**6, 5 * 10**5), age=1)
+            recu(W, "V", 2)
+            recu(W, "A", 1)                             # déjà copiée
+            await dormir(.05)
+            bot.traders = {W, "nouveau"}
+        while continuer():
+            await dormir(.01)
+            if len(appels) == 1 and bot.p.positions:
+                raise c.avis.Coupee("Solana ne répond plus")
+
+    monkeypatch.setattr(c.avis, "ecouter", ecouter)
+    monkeypatch.setattr(c.asyncio, "sleep", sleep)
+
+    async def f():
+        t = asyncio.create_task(bot.boucle_avis())
+        while len(appels) < 5:
+            await dormir(.01)
+        ouverte = bot.en_ligne
+        await dormir(.03)
+        assert time.time() - bot.en_ligne < 1 and ouverte   # la veille sait qu'elle peut regarder moins souvent
+        t.cancel()
+        await asyncio.gather(*bot.taches)
+    asyncio.run(asyncio.wait_for(f(), 5))
+    assert ["Achat" in m for m in bot.messages] == [True, False] and "(en partie)" in bot.messages[1]
+    assert chaine.lues.count("V") == 1 and chaine.lues[-1] == "V"
+    assert appels == [{W}] * 4 + [{W, "nouveau"}]       # une ligne neuve dès que les traders changent
+    assert [p for p in pauses if p >= 1] == [5, 10, 20, 1]
+
+    # Son compte a bougé au bloc 2 : Solana vient de le dire, inutile de le lui redemander. Au bloc 3, il n'a rien dit.
+    demandes = []
+    monkeypatch.setattr(c, "rpc", lambda methode, *a, **k: demandes.append(methode) or [])
+    asyncio.run(bot.regarder(W, 1))
+    assert bot.annonces == {W: 2} and not demandes
+    asyncio.run(bot.regarder(W, 2))
+    assert len(demandes) == 60
+
+
 def test_bouges(bot, monkeypatch):
     """Une seule question pour tous. La première réponse sert de repère, et un serveur en retard ne compte pas."""
     chaine = Chaine(monkeypatch)

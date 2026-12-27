@@ -35,6 +35,7 @@ import radar  # envoi Telegram
 # Lancé directement, ce fichier s'appelle __main__ : les modules ci-dessous doivent retrouver le même.
 sys.modules.setdefault("copieur", sys.modules[__name__])
 import argent  # noqa: E402
+import avis  # noqa: E402
 import chercheur  # noqa: E402
 import telecommande  # noqa: E402
 
@@ -107,6 +108,9 @@ AVANTAGE = 1.5           # pour prendre la place d'un autre, il faut avoir au mo
 ESSAI_J, ESSAI_COPIES = 30, 5  # à l'essai depuis tant de jours avec moins de copies : on ne peut pas le copier
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
 PAUSE_VEILLE = 0.5       # secondes entre deux regards sur les comptes des traders
+PAUSE_AVIS = 1           # la même, quand Solana prévient tout seul
+LIGNE_S = 3600           # secondes avant de rouvrir cette ligne, au cas où elle serait devenue sourde sans le dire
+PAUSES_AVIS = 1, 3, 5, 10  # secondes entre deux essais, si une panne empêche de traiter le trade annoncé
 PAUSES_RECHERCHE = 0.5, 0.5, 1, 1, 2, 3, 5, 7  # secondes entre deux recherches du trade qui a fait bouger un compte
 RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
 ARCHIVES = 60            # secondes laissées à Solana quand il doit fouiller ses archives
@@ -701,6 +705,8 @@ class Copieur:
         self.valeurs = {}  # {position: SOL qu'on recevrait en la vendant maintenant}
         self.sol_usd = (0, 0)  # (heure, dollars pour un SOL)
         self.muets = set()  # traders dont la liste de trades est illisible en ce moment
+        self.en_ligne = 0   # dernière fois que la ligne ouverte avec Solana marchait
+        self.annonces = {}  # {wallet: bloc de sa dernière transaction annoncée par Solana}
         self.taches = set()
         self.courrier = asyncio.Lock()  # les messages partent un par un, dans l'ordre
         self.telecommande = telecommande.Telecommande(self)
@@ -852,6 +858,8 @@ class Copieur:
                                    for s in reversed(nouvelles) if not s.get("err")))
 
         for pause in PAUSES_RECHERCHE:
+            if self.annonces.get(wallet, 0) > bloc:
+                return  # Solana vient de nous le dire lui-même
             for limite in (1, 2, 4):
                 self.lancer(demander(limite))
             try:
@@ -1459,7 +1467,38 @@ class Copieur:
             elif prevenu and not depuis:
                 prevenu = False
                 self.lancer(self.dire("✅ Solana répond de nouveau."))
-            await asyncio.sleep(PAUSE_VEILLE)
+            await asyncio.sleep(PAUSE_AVIS if time.time() - self.en_ligne < 5 else PAUSE_VEILLE)
+
+    async def boucle_avis(self):
+        """Solana nous prévient aussi tout seul, une à trois secondes après chaque trade, même quand il est trop débordé
+        pour donner leurs listes. La veille continue derrière : si cette ligne se coupe, rien n'est perdu."""
+        pause = 0
+        while True:
+            wallets, debut = self.wallets(), time.time()
+
+            def continuer():
+                self.en_ligne = time.time()
+                return self.wallets() == wallets and self.en_ligne - debut < LIGNE_S
+
+            try:
+                if wallets:
+                    await avis.ecouter(RPC_URL, wallets, self.annoncer, continuer)
+                pause = 0
+            except avis.Coupee as e:
+                self.en_ligne, pause = 0, 5 if time.time() - debut > 60 else min(300, 2 * pause or 5)
+                print(f"Ligne directe avec Solana coupée : {e}", flush=True)
+            await asyncio.sleep(pause or 1)
+
+    def annoncer(self, wallet, signature, bloc):
+        self.annonces[wallet] = max(bloc, self.annonces.get(wallet, 0))
+        self.lancer(self.prevenu(wallet, signature))
+
+    async def prevenu(self, wallet, signature):
+        """Traite le trade annoncé. On insiste : une panne d'un instant ferait attendre la relecture suivante."""
+        for pause in PAUSES_AVIS:
+            if await self.sur_signature(wallet, signature):
+                return
+            await asyncio.sleep(pause)
 
     async def sans_fin(self, boucle):
         """Une erreur imprévue dans une boucle ne doit pas arrêter les autres."""
@@ -1488,8 +1527,8 @@ class Copieur:
             suivis=lambda: self.traders | {t["wallet"] for t in self.p.e["selection"]["traders"] + self.p.e["trouves"]})
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (
-            self.boucle_traders, self.boucle_veille, self.boucle_positions, self.telecommande.ecouter,
-            self.boucle_recherche)))
+            self.boucle_traders, self.boucle_veille, self.boucle_avis, self.boucle_positions,
+            self.telecommande.ecouter, self.boucle_recherche)))
 
 
 AUCUN = "🔎 Aucun trader à copier en ce moment : je n'achète rien."
