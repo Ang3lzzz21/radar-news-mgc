@@ -248,6 +248,19 @@ def test_abandon(chaine, x):
     assert coins_lus(1.05) == 5 and coins_lus(2.0) == 170 and x.etudier(BON)[0]
 
 
+def test_jamais_assez(chaine, x):
+    """Il s'arrête dès qu'il est presque sûr que ce trader n'aura jamais assez de coins copiables."""
+    assert .049 < h.au_plus(0, 3) < .051 and h.au_plus(5, 0) == 1 and .46 < h.au_plus(14, 15) < .47
+    chaine.offre = [200_000] * 9 + [20_000]             # neuf coins sur dix étaient déjà trop gros
+    assert x.etudier(BON)[1] == "trop peu de coins gardés assez longtemps (2)" and len(chaine.lus) == 40
+    chaine.coins = 200
+    chaine.lus.clear()
+    assert x.etudier(BON)[0] and len(chaine.lus) == 400  # vingt coins sur deux cents : assez pour le juger
+    chaine.offre = [200_000] * 49 + [20_000]
+    chaine.lus.clear()
+    assert x.etudier(BON)[1].startswith("il trade toujours les mêmes coins") and len(chaine.lus) == 170
+
+
 def test_trader_lent(chaine, x):
     """Un coin tous les trois jours, et un wallet plein de publicités : il remonte assez loin quand même, sans les lire."""
     attendu = x.etudier(BON)
@@ -295,7 +308,7 @@ def test_trades_recents(chaine, x):
     assert x.etudier(BON)[1] == "-19% par copie, à 0% près (5 coins)" and len(chaine.lus) < 20
     chaine.fois, chaine.delai = [2.0], 2                # il revend presque tout avant que notre copie n'arrive
     chaine.lus.clear()
-    assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 150
+    assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 290
 
 
 def test_gros_coins(chaine, x):

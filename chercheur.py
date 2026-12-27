@@ -453,8 +453,9 @@ class Chercheur:
 
         limite = time.time() - RECENT_J * 86400
         recentes = [s for s in signatures if s["blockTime"] > limite]
-        if len(recentes) > RECENTES_MAX:
-            signatures = signatures[len(recentes):] + recentes
+        anciennes, avant = max(1, len(signatures) - len(recentes)), len(recentes)  # `avant` : lues avant les autres
+        if avant > RECENTES_MAX:
+            signatures, avant = signatures[avant:] + recentes, 0
 
         trades, suivi, liste = [], False, {s["signature"] for s in toutes}
         for n, s in enumerate(signatures, 1):
@@ -466,8 +467,11 @@ class Chercheur:
             if n % 10:
                 continue
             positions = self.copiables(trades)
-            if n >= 150 and len(positions) / n * len(signatures) < 0.7 * COINS_MIN:
-                return False, "il trade toujours les mêmes coins, ou les revend trop vite", 0
+            # S'il devait avoir assez de coins, il en aurait déjà montré plus : sauf une fois sur vingt.
+            attendus = COINS_MIN * min(max(0, n - avant), anciennes) / anciennes
+            if len(positions) < COINS_MIN and au_plus(len(positions), attendus) < 0.05:
+                return False, ("il trade toujours les mêmes coins, ou les revend trop vite" if len(signatures) >= 150
+                               else f"trop peu de coins gardés assez longtemps ({len(positions)})"), 0
             if len(positions) >= juger:
                 self.ventes_ailleurs(wallet, trades, liste)
                 positions = self.copiables(trades)
@@ -619,6 +623,11 @@ class Chercheur:
         communs = [souple for souple, wallets in self.e["autour"].values() if wallet in wallets]
         return {"wallet": wallet, "nom": nom, "resultat": resultat, "depuis": time.time(),
                 "souple": sum(communs) > len(communs) / 2 or any(l[0] == wallet and SOUPLE in l for l in self.liste())}
+
+
+def au_plus(nombre, attendus):
+    """Probabilité de n'en voir que `nombre`, ou moins, quand on en attend `attendus` (loi de Poisson)."""
+    return math.exp(-attendus) * sum(attendus ** i / math.factorial(i) for i in range(nombre + 1))
 
 
 def erreur_type(gains):
