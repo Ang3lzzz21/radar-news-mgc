@@ -26,8 +26,8 @@ import copieur as c
 PAYEUR = "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51"  # paie les frais de réseau des trades faits dans fomo
 CANDIDATS = Path(__file__).resolve().parent / "listes" / "candidats.txt"
 SOUPLE = "souple"        # mot ajouté, dans cette liste, à ceux qui jouent des coins détenus par quelques wallets
-GAGNANT = "gagnant"      # et à ceux qu'on a remarqués parce qu'ils avaient acheté tôt un coin qui a beaucoup monté
-GAGNANTS = CANDIDATS.with_name("gagnants.txt")  # ces coins-là : leurs 8 premiers caractères
+GAGNANT = "gagnant:"     # et à ceux qu'on a remarqués parce qu'ils avaient acheté tôt un coin qui a beaucoup monté, avec
+                         # les 8 premiers caractères de ce coin
 DEJA_LUS = CANDIDATS.with_name("deja_lus.txt")  # la date des études, puis les 8 premiers caractères de chaque wallet
 PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
 DEBORDE = 10, 20, 40     # secondes d'attente quand Solana en demande : insister gênerait la copie, qui se sert aussi de lui
@@ -161,7 +161,7 @@ class Chercheur:
         self.fiches = {}    # {mint: (nombre d'unités qui existent, dates du coin)}
         self.releves = {}   # {signature: de combien le prix a bougé après ce trade}
         self.verifies = set()  # coins qu'il a l'air de garder, et dont on a cherché la vente ailleurs
-        self.gagnants = set()  # coins qui ont pu le faire remarquer
+        self.gagnants = set()  # le coin qui l'a fait remarquer
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -215,17 +215,15 @@ class Chercheur:
     def candidats(self):
         """[(wallet, pseudo)] de la liste de départ. Une date en plus : il est inutile de l'étudier avant."""
         return [(wallet, mots[0] if mots else wallet) for wallet, *mots in self.liste()
-                if [m for m in mots[1:] if m not in (SOUPLE, GAGNANT)] <= [c.jour()]]
+                if [m for m in mots[1:] if m != SOUPLE and not m.startswith(GAGNANT)] <= [c.jour()]]
 
     def liste(self):
         lignes = CANDIDATS.read_text(encoding="utf-8").splitlines() if CANDIDATS.exists() else []
         return [l.split() for l in lignes if l.strip() and not l.startswith("#")]
 
     def remarque(self, wallet):
-        """Les coins gagnants grâce auxquels on a remarqué ce wallet, s'il y en a."""
-        if not any(l[0] == wallet and GAGNANT in l for l in self.liste()):
-            return set()
-        return set(GAGNANTS.read_text(encoding="utf-8").split())
+        """Le coin gagnant grâce auquel on a remarqué ce wallet, s'il y en a un."""
+        return {m[len(GAGNANT):] for l in self.liste() if l[0] == wallet for m in l if m.startswith(GAGNANT)}
 
     def suivant(self):
         """(wallet, nom) du prochain trader à étudier. None si le tirage n'a rien donné."""
@@ -405,10 +403,9 @@ class Chercheur:
             self.fiches.update((t["id"], ((t.get("circSupply") or 0) * 10 ** t["decimals"],
                                           {k: t.get(k) for k in ("createdAt", "firstPool", "graduatedAt")}))
                                for t in fiches)
-        gagnant = next((p["mint"] for p in positions if p["mint"][:8] in self.gagnants), None)
         return [p for p in positions for offre, dates in [self.fiches[p["mint"]]]
-                if p["mint"] != gagnant and p["prix"] * offre <= c.CAP_MAX and not c.trop_vite(dates, p["debut"])
-                and not trop_petit(p["achat"])]
+                if p["mint"][:8] not in self.gagnants and p["prix"] * offre <= c.CAP_MAX
+                and not c.trop_vite(dates, p["debut"]) and not trop_petit(p["achat"])]
 
     def ventes_ailleurs(self, wallet, trades, liste):
         """Certains achètent dans fomo, puis revendent dans une autre application, en SOL : leur compte en dollars n'en
