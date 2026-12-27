@@ -454,6 +454,14 @@ def analyser_tx(tx, wallet):
     return None
 
 
+def partis(tx, wallet):
+    """Les tokens dont il ne lui reste rien après cette transaction, quelle que soit la façon dont il s'en est défait."""
+    avant, apres = ({b["mint"] for b in (tx.get("meta") or {}).get(cle) or []
+                     if b.get("owner") == wallet and int(b["uiTokenAmount"]["amount"])}
+                    for cle in ("preTokenBalances", "postTokenBalances"))
+    return avant - apres
+
+
 # ---------------------------------------------------------------- filtre des tokens
 
 def trop_vite(t, heure):
@@ -847,9 +855,12 @@ class Copieur:
             if signature in self.repere(wallet).get("faits", ()):
                 return "ordre"  # quoi qu'il arrive, jamais deux fois
             ordre = analyser_tx(tx, wallet)
-            if not ordre:
-                return "rien"
             bloc, dernier = tx.get("slot") or 0, self.repere(wallet).get("bloc", 0)
+            if not ordre:
+                # On n'y reconnaît pas une vente, mais il n'a plus le coin : on vend sans attendre `_trader_parti`.
+                for mint in partis(tx, wallet) if bloc >= dernier else ():
+                    await self.copier_vente(wallet, {"mint": mint, "part": 1.0}, "le trader n'a plus ce token")
+                return "rien"
             if ordre["sens"] == "vente":
                 await self.copier_vente(wallet, ordre)
             elif not await self.copier_achat(wallet, ordre, tx.get("blockTime") or 0, bloc < dernier):
@@ -1067,13 +1078,13 @@ class Copieur:
                               "le prix bouge trop vite. Ton argent n'a pas bougé."))
         return True
 
-    async def copier_vente(self, wallet, ordre):
+    async def copier_vente(self, wallet, ordre, raison="le trader vend"):
         mint = ordre["mint"]
         async with self.verrou(mint):
             for cle in self.p.tenues(mint, wallet):
                 self.p.positions[cle]["reste"] *= 1 - ordre["part"]
                 self.p.sauver()
-                await self.suivre_vente(cle)
+                await self.suivre_vente(cle, raison)
 
     # Les méthodes ci-dessous, jusqu'à surveiller_position, supposent que le verrou du token est déjà pris.
 

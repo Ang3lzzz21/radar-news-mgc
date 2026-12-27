@@ -551,6 +551,18 @@ def test_vente_jamais_vue_est_rattrapee(bot, monkeypatch):
     assert "n'a plus ce token" in bot.messages[-1]
 
 
+def test_coin_parti_sans_vente(bot, monkeypatch):
+    """Il envoie tout ailleurs, ou le confie à un ordre : on n'y voit pas de vente, mais il ne l'a plus."""
+    def a(bloc, **quoi):
+        return {**tx(**quoi), "slot": bloc}
+    jouer(bot, monkeypatch, a(10, **ACHAT), a(11, sol=0, avant=10**6, apres=10**5))
+    assert F in bot.p.positions                                     # il en garde une partie
+    jouer(bot, monkeypatch, a(12, sol=0, avant=10**5, apres=0))
+    assert not bot.p.positions and "n'a plus ce token" in bot.messages[-1]
+    jouer(bot, monkeypatch, a(20, **ACHAT), a(12, sol=0, avant=10**5, apres=0))
+    assert F in bot.p.positions                                     # relu après un redémarrage : c'était avant l'achat
+
+
 def test_vente_pendant_un_achat(bot, monkeypatch):
     """Le trader revend aussitôt, et sa vente est lue avant son achat : on revend quand même."""
     txs = {"A": tx(**ACHAT), "V": tx(1, 500, 0)}
