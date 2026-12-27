@@ -55,6 +55,7 @@ JUGER, DOUTE = 2, 0.5
 JUGER_SUITE = 10, 0.1    # celui qui continue un bon trader mérite plus de patience
 COINS_MIN = 15
 ESSAIS_PRIX = 12         # coins dont on relève le vrai prix
+FAVEUR_MAX = 0.25        # plus favorable encore, l'écart de prix ne compte pas : trop beau pour être sûr
 SUIVI = 20, 5, 4         # après 20 coins, on relève 5 vrais prix : si 4 se sont envolés, d'autres bots le copient déjà
 BLOC = 0.216             # durée d'un bloc, en secondes
 # pump.fun fait ses prix comme si son coffre contenait 73 millions de tokens de plus. Quand il n'en reste que 206,9, le
@@ -397,7 +398,7 @@ class Chercheur:
         achat, encore trop petits, montés trop vite, ou revendus avant que notre copie n'arrive. Et sans le coin gagnant
         qui l'a fait remarquer : parmi des milliers d'acheteurs, il ne prouve rien, et gonflerait ses chances."""
         limite = time.time() - RECENT_J * 86400
-        positions = sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
+        positions = sorted((p for p in c.lire_positions(trades) if p["mise"] >= c.ACHAT_MIN and p["debut"] < limite
                             and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
                            key=lambda p: p["debut"])
         inconnus = [p["mint"] for p in positions if p["mint"] not in self.fiches]
@@ -594,8 +595,8 @@ class Chercheur:
             if achat is not None and achat > c.HAUSSE_MAX:
                 continue
             vente = self.ecart(p["mint"], p["vente"]) if recent and p["ventes"] and p["vente"]["prix"] else None
-            gains += self.gains([p], hausse=hausse if achat is None else max(0.0, achat),
-                                baisse=baisse if vente is None else max(0.0, -vente))
+            gains += self.gains([p], hausse=hausse if achat is None else max(-FAVEUR_MAX, achat),
+                                baisse=baisse if vente is None else max(-FAVEUR_MAX, -vente))
         return gains
 
     def ecart(self, mint, repere):

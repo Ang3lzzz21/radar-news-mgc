@@ -230,8 +230,12 @@ def test_coins_envoles(chaine, x):
     chaine.apres = [1.0]
     assert x.etudier(BON)[1].startswith("+46% par copie")
     chaine.fois = [2.0]
-    x.ecart = lambda mint, _: None if mint < "T010" else .1  # prix introuvable pour dix coins : ils comptent comme les autres
-    assert x.etudier(BON)[:2] == (True, "+71% par copie, à 0% près (40 coins)")
+    x.ecart = lambda mint, r: None if mint < "T010" else .1 if r["prix"][1] < 1.5 else -.05
+    assert x.etudier(BON)[:2] == (True, "+63% par copie, à 0% près (40 coins)")   # sans prix : comme la moyenne des autres
+    x.ecart = lambda mint, r: -.1 if r["prix"][1] < 1.5 else .05
+    assert x.etudier(BON)[:2] == (True, "+120% par copie, à 0% près (40 coins)")  # parfois, on achète et vend mieux que lui
+    x.ecart = lambda mint, r: -.6 if r["prix"][1] < 1.5 else 0.0
+    assert x.etudier(BON)[:2] == (True, "+151% par copie, à 0% près (40 coins)")  # trop beau : 25 % de mieux au plus
 
 
 def test_trop_suivi(chaine, x):
@@ -286,10 +290,10 @@ def test_abandon(chaine, x):
         chaine.fois = list(fois)
         return int(x.etudier(BON)[1].split("(")[1].split()[0])
     chaine.coins = 170
-    assert coins_lus(2.0) == 170 and coins_lus(.5) == 5 and coins_lus(.9) == 10 and coins_lus(1.05) == 35
+    assert coins_lus(2.0) == 170 and coins_lus(.5) == 5 and coins_lus(.9) == 10 and coins_lus(1.05) == 20
     assert coins_lus(.3, 2.2, .5, 1.4, .2) == 15        # des hauts et des bas : il faut un peu plus de coins
     assert coins_lus(*[.8] * 160, *[1.5] * 10) == 30    # ses dix derniers coins étaient bons, pas les autres
-    assert coins_lus(*[.8] * 150, *[1.5] * 20) == 60
+    assert coins_lus(*[.8] * 150, *[1.5] * 20) == 55
     assert coins_lus(.6, 1.6) == 170 and not x.etudier(BON)[0]  # il ne gagne rien, mais il fallait le vérifier
     assert coins_lus(.6, 1.8) == 170 and x.etudier(BON)[0]
     assert coins_lus(*[2.0] * 166, *[.5] * 4) == 170 and x.etudier(BON)[0]  # quatre pertes de suite arrivent aux meilleurs

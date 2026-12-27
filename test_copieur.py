@@ -104,13 +104,25 @@ def test_trop_vite():
 
 def test_lire_positions():
     def t(heure, sens, mint, quantite, dollars):
-        return dict(heure=heure, sens=sens, mint=mint, quantite=quantite, dollars=dollars, repere=heure)
+        return dict(heure=heure, sens=sens, mint=mint, quantite=quantite, dollars=dollars, repere={"prix": None, "n": heure})
     a, b = c.lire_positions([  # dans le désordre : on lit du plus récent au plus ancien
         t(150, "achat", X, 10, 100), t(140, "vente", X, 5, 50), t(130, "vente", M, 150, 300),
         t(120, "vente", M, 50, 100), t(110, "achat", M, 100, 100), t(100, "achat", M, 100, 100)])
     assert (a["mint"], a["debut"], a["prix"], a["fin"], a["mise"]) == (M, 100, 1.0, 130, 200)
-    assert a["ventes"] == [(120, 0.25, 2.0), (130, 1.0, 2.0)] and (a["achat"], a["vente"]) == (100, 130)
-    assert (b["mint"], b["fin"], b["ventes"], b["achat"]) == (X, None, [], 150)
+    assert a["ventes"] == [(120, 0.25, 2.0), (130, 1.0, 2.0)] and (a["achat"]["n"], a["vente"]["n"]) == (100, 130)
+    assert (b["mint"], b["fin"], b["ventes"], b["achat"]["n"]) == (X, None, [], 150)
+
+
+def test_ses_frais_a_lui():
+    """Ce que le coin a fait sur le marché, sans les frais du trader : les nôtres sont déjà comptés à part."""
+    def rapport(vente, monnaie=WSOL, achat=(WSOL, 1000, 1010, 0)):  # payé 101,50 $, revendu 197,40 $
+        p, = c.lire_positions([dict(heure=1, sens="achat", mint=M, quantite=1, dollars=101.5, repere={"prix": achat}),
+                               dict(heure=2, sens="vente", mint=M, quantite=1, dollars=197.4, repere={"prix": vente and (
+                                   monnaie, vente, vente, 0)})])
+        return p["ventes"][0][2] / p["prix"]
+    assert rapport(2000) == pytest.approx(2)            # son portefeuille, lui, dit x1,94
+    for inconnu in (rapport(None), rapport(2000, achat=None), rapport(2000, USDC), rapport(5000)):
+        assert inconnu == pytest.approx(197.4 / 101.5)  # prix manquant, autre monnaie, ou plusieurs marchés
 
 
 def test_gain_copie():
@@ -401,6 +413,16 @@ def test_garder_comme_lui(bot, monkeypatch):
     for _ in range(c.ESSAIS_SANS_ROUTE):
         surveiller(bot)
     assert not bot.p.positions and "perte totale" in bot.messages[-1]
+
+
+def test_petit_achat(bot, monkeypatch, capsys):
+    """Moins de 5 $ : le trader teste, et ces achats-là rapportent moins. Ici, un SOL vaut 100 $."""
+    bot.prix = 40.0
+    jouer(bot, monkeypatch, tx(-.04, 0, 10**6))
+    assert not bot.p.positions and "il n'a mis que 0.04 SOL" in capsys.readouterr().out
+    bot.prix = 60.0
+    jouer(bot, monkeypatch, tx(-.06, 0, 10**6))
+    assert F in bot.p.positions
 
 
 def test_prendre_le_gain(bot, monkeypatch, capsys):
@@ -764,7 +786,7 @@ def test_choisir_traders(bot, monkeypatch):
     monkeypatch.setattr(c, "TRADERS_MAX", 3)
     e, jour, bot.depart = bot.p.e, 86400, 0
     noms = lambda: sorted(w[0] for w in bot.traders)
-    trouve = lambda l, n, age=0, **k: dict(wallet=l * 44, nom=l, resultat=f"+{n}% par copie, à 15% près (60 coins)",
+    trouve = lambda l, n, age=0, **k: dict(wallet=l * 44, nom=l, resultat=f"+{n}% par copie, à 11% près (60 coins)",
                                            depuis=time.time() - age * jour, **k)
 
     def tour():
@@ -774,15 +796,15 @@ def test_choisir_traders(bot, monkeypatch):
 
     def copies(lettre, n, parts, compte=e):
         compte["traders"][lettre * 44] = {"copies": n, "gagnantes": 1, "gain": parts / 10, "parts": parts, "carres": n / 2}
-    e["selection"]["traders"][0]["resultat"] = "+20% par copie, à 15% près (60 coins)"
+    e["selection"]["traders"][0]["resultat"] = "+20% par copie, à 11% près (60 coins)"
     assert ["&lt;Toto&gt;" in m for m in tour()] == [True] and noms() == ["W"]
     assert not tour()                                   # rien de nouveau : pas de message
     e["trouves"] += [trouve("A", 9), trouve("B", 15), trouve("C", 12), trouve("W", 40)]
     assert [c.sans_balises(m) for m in tour()] == [     # seulement ce qui change, et sans répéter toute la liste
-        "🔄 Les traders suivis changent\nArrive : 🧪 B : 13% (0 copie)\nArrive : 🧪 C : 5% (0 copie)\n"
+        "🔄 Les traders suivis changent\nArrive : 🧪 B : 13% (0 copie)\nArrive : 🧪 C : 4% (0 copie)\n"
         "/traders pour voir toute la liste."]
     lignes = c.sans_balises(bot.annonce_traders()).splitlines()
-    assert lignes[1:4] == ["🧪 <Toto> : 45% (0 copie)", "🧪 B : 13% (0 copie)", "🧪 C : 5% (0 copie)"]  # du meilleur au moins bon
+    assert lignes[1:4] == ["🧪 <Toto> : 58% (0 copie)", "🧪 B : 13% (0 copie)", "🧪 C : 4% (0 copie)"]  # du meilleur au moins bon
     assert "L'essai est réussi à 67%, après 10 copies au moins." in lignes[4]
     assert noms() == ["B", "C", "W"]                    # deux places libres : les deux meilleurs
     assert not tour() and [t["nom"] for t in e["trouves"]] == ["A", "B", "C"]
@@ -791,7 +813,7 @@ def test_choisir_traders(bot, monkeypatch):
     assert bot.p.approuve(W) and not tour()             # il l'était dès le départ : la liste le montre
     assert "✅ <Toto>" in c.sans_balises(bot.annonce_traders())
     e["annonce"] = [-1, e["annonce"][1]]                # l'annonce telle que l'écrivait la première version
-    assert "✅ <Toto> : 45%" in c.sans_balises(tour()[0]) and len(bot.messages) == 1 and not tour()
+    assert "✅ <Toto> : 58%" in c.sans_balises(tour()[0]) and len(bot.messages) == 1 and not tour()
 
     copies("B", 14, -7)                                 # il perd : A, qui attendait, prend sa place
     assert "Arrive : 🧪 A : 2% (0 copie)\nLaisse sa place : B\n" in c.sans_balises(tour()[0]) and len(bot.messages) == 1
@@ -800,13 +822,13 @@ def test_choisir_traders(bot, monkeypatch):
     assert not tour() and [t["nom"] for t in e["trouves"]] == ["A", "C"]
     copies("C", 10, 1.0)
     assert not bot.p.approuve("C" * 44)                 # +10 % sur 10 copies, avec ce passé : c'est trop peu
-    e["trouves"][-1]["resultat"] = "+30% par copie, à 15% près (40 coins)"
+    e["trouves"][-1]["resultat"] = "+30% par copie, à 14% près (60 coins)"
     assert bot.p.approuve("C" * 44) and "C a réussi son essai</b> : +10% par copie en moyenne, sur 10 copies" in tour()[0]
-    assert "maintenant 92% de chances d'être vraiment bon" in bot.messages[0] and "/argent" in bot.messages[0]
+    assert "maintenant 86% de chances d'être vraiment bon" in bot.messages[0] and "/argent" in bot.messages[0]
     assert len(bot.messages) == 1 and not tour()        # dit une seule fois
-    assert "✅ C : 92% (10 copies)" in c.sans_balises(bot.annonce_traders())
+    assert "✅ C : 86% (10 copies)" in c.sans_balises(bot.annonce_traders())
     e["reel"]["etat"] = "actif"
-    assert "💰 C : 92% (10 copies)" in c.sans_balises(bot.annonce_traders())
+    assert "💰 C : 86% (10 copies)" in c.sans_balises(bot.annonce_traders())
     e["reel"]["etat"] = "eteint"
     copies("C", 13, -2)                                 # trois copies perdues de suite : il doit refaire ses preuves
     assert "<b>C</b> n'a plus que 42% de chances d'être vraiment bon : il repasse à l'essai" in tour()[0]
@@ -848,7 +870,7 @@ def test_choisir_traders(bot, monkeypatch):
 def test_les_meilleurs_places(bot, monkeypatch):
     """Les places vont à ceux qui ont le plus de chances d'être bons. Un trader conseillé qui s'endort laisse la sienne."""
     monkeypatch.setattr(c, "TRADERS_MAX", 2)
-    e, resultat = bot.p.e, "+{}% par copie, à 15% près (60 coins)".format
+    e, resultat = bot.p.e, "+{}% par copie, à 11% près (60 coins)".format
     e["selection"]["traders"] = [dict(wallet=l * 44, nom=l, resultat=resultat(n)) for l, n in (("M", 10), ("W", 25))]
 
     def noms():
@@ -933,7 +955,7 @@ def test_pas_tous_sur_les_memes_coins(bot, monkeypatch):
     monkeypatch.setattr(c, "TRADERS_MAX", 4)
     monkeypatch.setattr(c, "SOUPLES_MAX", 2)
     e = bot.p.e
-    fiche = lambda l, n, **k: dict(wallet=l * 44, nom=l, resultat=f"+{n}% par copie, à 15% près (60 coins)", **k)
+    fiche = lambda l, n, **k: dict(wallet=l * 44, nom=l, resultat=f"+{n}% par copie, à 11% près (60 coins)", **k)
     e["selection"]["traders"] = [fiche(l, n, souple=True) for l, n in (("A", 22), ("B", 16), ("C", 15))]
 
     def noms():
@@ -952,20 +974,20 @@ def test_vraiment_bon(bot):
     assert passe == pytest.approx((55, 14.85, 40.45), rel=.001) and c.lire_resultat("+9%") == (0, 0, 0)
     assert sum(c.NIVEAUX.values()) == pytest.approx(1)
     assert c.chances(0, 0, 0) == pytest.approx(c.BONS, rel=.1)     # on ne sait rien de lui
-    assert c.chances(*passe) == pytest.approx(.56, abs=.01)
+    assert c.chances(*passe) == pytest.approx(.18, abs=.01)
     assert c.chances(55, 14.85, 100) < c.chances(*passe) < c.chances(110, 29.7, 80.9)  # moins régulier, puis mieux connu
-    assert c.chances(1000, 50, 300) > .98 and c.chances(1000, -50, 300) < .01          # on sait presque tout
+    assert c.chances(1000, 80, 300) > .98 and c.chances(1000, -50, 300) < .01          # on sait presque tout
     assert c.chances(5000, 9000, 18000) == 1 and c.chances(5000, -4900, 4850) == 0
     toto["resultat"] = "+18% par copie, à 8% près (159 coins)"                         # mais on ne promet jamais 100 %
-    assert c.chances(*c.lire_resultat(toto["resultat"])) > .99 and bot.p.chances(W) == .95 and "95% (0 copie)" in bot.ligne(W)
+    assert c.chances(*c.lire_resultat(toto["resultat"])) > .97 and bot.p.chances(W) == .95 and "95% (0 copie)" in bot.ligne(W)
 
     def approuve(resultat, copies, somme):
         toto["resultat"] = resultat
         bot.p.e["traders"][W] = {"copies": copies, "parts": somme, "carres": copies / 2}
         return bot.p.approuve(W)
-    bon, moyen = "+27% par copie, à 18% près (55 coins)", "+6% par copie, à 14% près (110 coins)"
+    bon, moyen = "+20% par copie, à 11% près (100 coins)", "+6% par copie, à 14% près (110 coins)"
     assert approuve(bon, 10, 2) and not approuve(bon, 9, 5) and not approuve(bon, 10, .5) and not approuve(bon, 10, -.1)
-    assert not approuve(moyen, 10, 3) and not approuve(moyen, 40, 8) and approuve(moyen, 40, 18)
+    assert not approuve(moyen, 10, 3) and not approuve(moyen, 40, 8) and approuve(moyen, 60, 27)
     bot.p.e["annonce"] = [0, [W], [W]]                  # déjà approuvé : il le reste tant qu'il garde de bonnes chances
     assert approuve(bon, 10, .5) and not approuve(moyen, 40, 8)
     assert not bot.p.ecartes()

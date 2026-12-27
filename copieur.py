@@ -89,6 +89,7 @@ GAIN_MAX = 3             # une copie qui vaut autant de fois sa mise est vendue,
                          # copies arrivées là, attendre n'en laissait que 2,5 en moyenne, à toutes les périodes
 RETARD_MAX = reglage("COPIEUR_RETARD_MAX", 90.0)      # minutes après le trader
 HAUSSE_MAX = reglage("COPIEUR_HAUSSE_MAX", 0.15)      # prix 15 % au-dessus du sien : trop tard
+ACHAT_MIN = 5            # dollars mis par le trader : en dessous il teste, et on gagne 9 % de moins que sur ses vrais achats
 
 GLISSEMENT = 0.01        # 1 % perdu en plus de la cotation, à chaque ordre
 FRAIS_ORDRE = 0.001      # SOL de frais de réseau par ordre
@@ -123,10 +124,12 @@ COPIES_REEL, CHANCE_REEL = 10, 2 / 3  # copies fictives, et chances d'être bon,
 
 RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de déplacer le repère
 
-# Choix des traders. Un beau résultat est presque toujours de la chance : sur 5 300 gros traders de fomo et 230 000
-# copies refaites, la plupart font perdre 15 % ou plus par copie, et presque aucun n'arrive à zéro. On suppose donc
-# qu'un trader sur 2 000 est vraiment bon (+15 % par copie, à 10 % près), et chaque copie connue change ses chances.
+# Choix des traders. Un beau résultat est presque toujours de la chance : sur 6 200 gros traders de fomo et 330 000
+# copies refaites, 95 % font perdre plus de 5 % par copie, et presque aucun n'arrive à zéro. On suppose donc qu'un
+# trader sur 2 000 est vraiment bon (+15 % par copie, à 10 % près), et chaque copie connue change ses chances. Vérifié
+# en jugeant 1 960 traders sur la moitié de leurs copies : l'autre moitié rapporte ce qui était annoncé.
 BONS = 1 / 2000
+GAIN_BON = 0.02          # par copie, à la longue : il faut au moins ça pour le dire vraiment bon
 CHANCE_ESSAI = 0.01      # chances d'être vraiment bon qu'il faut pour être essayé en argent fictif
 CHANCE_MAX = 0.95        # même le meilleur passé ne dit pas si un trader, ou l'équipe dont il achète les coins, va changer
 COUT_ORDRE = 0.03        # frais du pool, prix un peu moins bon et réseau, à chaque ordre
@@ -239,6 +242,15 @@ def wallets_manuels():
     return set(re.findall(WALLET, os.environ.get("COPIEUR_WALLETS", "")))
 
 
+def sans_ses_frais(achat, vente, rapport):
+    """Combien de fois son prix d'achat le coin valait à cette vente, sur le marché même. Vu de son portefeuille
+    (`rapport`), il manque ses propres frais, 2,8 % en moyenne : or les nôtres sont déjà dans COUT_ORDRE."""
+    a, v = achat and achat["prix"], vente and vente["prix"]
+    if a and v and a[0] == v[0] and 0.75 < rapport * a[1] / v[1] < 1.33:  # sinon, il a vendu à plusieurs marchés
+        return v[1] / a[1]
+    return rapport
+
+
 def lire_positions(trades):
     """Regroupe les trades d'un wallet par token : premier achat, ventes, et fin (None si gardé)."""
     ouvertes, finies = {}, []
@@ -253,7 +265,8 @@ def lire_positions(trades):
             p["garde"] += quantite
             p["achete"] += quantite
         elif p:
-            p["ventes"].append((t["heure"], min(1.0, quantite / p["garde"]), prix))
+            p["ventes"].append((t["heure"], min(1.0, quantite / p["garde"]),
+                                p["prix"] * sans_ses_frais(p["achat"], t.get("repere"), prix / p["prix"])))
             p["garde"] -= quantite
             p["vente"] = t.get("repere")
             if p["garde"] <= 0.03 * p["achete"]:
@@ -286,7 +299,7 @@ def niveaux():
                  for n in range(-70, 61)}
         return {n: part / sum(parts.values()) for n, part in parts.items()}
     bons = cloche(15, 10, 10)
-    return {n / 100: (1 - BONS) * part + BONS * bons[n] for n, part in cloche(-15, 19, 4).items()}
+    return {n / 100: (1 - BONS) * part + BONS * bons[n] for n, part in cloche(-8, 20, 3).items()}
 
 
 NIVEAUX = niveaux()
@@ -300,7 +313,7 @@ def chances(copies, somme, carres):
     variance = (carres - somme * moyenne + 20 * (0.26 + 0.17 * moyenne)) / (copies + 20)
     moyenne = min(max(NIVEAUX), max(min(NIVEAUX), moyenne))
     poids = {n: part * math.exp(-copies * (moyenne - n) ** 2 / (2 * variance)) for n, part in NIVEAUX.items()}
-    return sum(p for n, p in poids.items() if n > 0) / sum(poids.values())
+    return sum(p for n, p in poids.items() if n > GAIN_BON) / sum(poids.values())
 
 
 def lire_resultat(texte):
@@ -907,6 +920,8 @@ class Copieur:
                     quantite = int(recu * (1 - GLISSEMENT))
                     hausse = mise / max(quantite, 1) / prix - 1
                     raison = refus_token(infos, sol, self.p.souple(wallet))
+                    if not raison and ordre["valeur"] * (1 if ordre["en_usd"] else sol) < ACHAT_MIN:
+                        raison = f"il n'a mis que {ordre['montant']}"
                     if not raison and hausse > HAUSSE_MAX:
                         raison = f"prix déjà {hausse:+.0%} par rapport au trader"
                     if not raison and net(retour * quantite / essai, frais) < mise * (1 - ALLER_RETOUR_MAX):
