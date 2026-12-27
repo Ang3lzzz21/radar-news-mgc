@@ -40,7 +40,7 @@ class Banque:
         monkeypatch.setattr(c.time, "sleep", lambda s: None)
         monkeypatch.setattr(c.asyncio, "sleep", lambda s: dormir(0))
 
-    def http(self, url, entetes=None, corps=None, delai=10):
+    def http(self, url, entetes=None, corps=None, delai=10, patience=()):
         if url == c.RPC_URL:
             r = getattr(self, corps["method"])(*corps["params"])
             return {"result": r}

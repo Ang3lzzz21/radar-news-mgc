@@ -30,7 +30,9 @@ SOUPLE = "souple"        # mot ajouté, dans cette liste, à ceux qui jouent des
 GAGNANT = "gagnant:"     # et à ceux qu'on a remarqués parce qu'ils avaient acheté tôt un coin qui a beaucoup monté, avec
                          # les 8 premiers caractères de ce coin
 DEJA_LUS = CANDIDATS.with_name("deja_lus.txt")  # la date des études, puis les 8 premiers caractères de chaque wallet
-PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
+PAUSE = 1.5              # secondes entre deux lectures de transactions
+PAUSE_RARES = 3          # et entre deux listes, ou deux blocs : un tiers ou la moitié de ce que Solana accepte, car le bot
+                         # en a besoin pour trouver un achat tout de suite
 DEBORDE = 10, 20, 40     # secondes d'attente quand Solana en demande : insister gênerait la copie, qui se sert aussi de lui
 PATIENCE = 3600          # secondes : les archives de Solana tombent parfois en panne, et reviennent
 ESSAIS_LECTURE = 4       # avant d'admettre qu'une transaction est introuvable
@@ -193,7 +195,8 @@ class Chercheur:
         abandonner ferait perdre toute l'étude en cours."""
         debut, pause = time.time(), 5
         while True:
-            time.sleep(max(0, self.lectures.get(methode, 0) + PAUSE - time.time()))
+            pause_methode = PAUSE_RARES if methode in c.RARES else PAUSE
+            time.sleep(max(0, self.lectures.get(methode, 0) + pause_methode - time.time()))
             while self.occupe():
                 time.sleep(1)
             self.lectures[methode] = time.time()

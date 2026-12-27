@@ -17,6 +17,11 @@ TAILLE_MAX = 2 ** 24    # octets d'un message
 TEXTE, SUITE, FIN, COUCOU, REPONSE = 1, 0, 8, 9, 10
 
 
+def sans_token(journal):
+    """Vrai si cette transaction n'a déplacé aucun token : ce n'est pas un trade."""
+    return bool(journal) and not any("Program Token" in ligne or "truncated" in ligne for ligne in journal)
+
+
 class Coupee(Exception):
     """La ligne s'est coupée, ou n'a pas pu s'ouvrir."""
 
@@ -69,7 +74,8 @@ class Ligne:
                 transaction = resultat["value"]
                 wallet = self.suivis.get(m["params"]["subscription"])
                 if wallet and not transaction["err"]:
-                    recu(wallet, transaction["signature"], resultat["context"]["slot"])
+                    recu(wallet, transaction["signature"], resultat["context"]["slot"],
+                         sans_token(transaction.get("logs")))
 
 
 async def ouvrir(url):
@@ -93,8 +99,8 @@ async def ouvrir(url):
 
 
 async def ecouter(url, wallets, recu, continuer=lambda: True):
-    """Appelle recu(wallet, signature, bloc) à chaque transaction réussie d'un de ces wallets, tant que continuer()
-    est vrai. Lève Coupee dès que la ligne ne sert plus."""
+    """Appelle recu(wallet, signature, bloc, inutile) à chaque transaction réussie qui cite un de ces wallets, tant que
+    continuer() est vrai. Lève Coupee dès que la ligne ne sert plus."""
     # Les messages d'erreur ne citent jamais l'adresse : elle peut contenir une clé.
     ligne = ecoute = None
     try:

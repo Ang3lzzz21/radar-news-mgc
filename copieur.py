@@ -113,7 +113,12 @@ LIEN_S = 60              # secondes avant de changer de connexion avec Solana : 
 LIGNE_S = 3600           # secondes avant de rouvrir la ligne directe, au cas où elle serait devenue sourde
 LIGNE_MIN = 60           # quand Solana est débordé, il la coupe bien avant ce temps-là : elle ne compte pas
 PAUSES_AVIS = 1, 3, 5, 10  # secondes entre deux essais, si une panne empêche de traiter le trade annoncé
-PAUSES_RECHERCHE = 0.5, 0.5, 1, 1, 2, 3, 5, 7  # secondes entre deux recherches du trade qui a fait bouger un compte
+PAUSES_RECHERCHE = 0.5, 1, 1.5, 3, 5, 5, 5, 10, 10, 10  # secondes entre deux recherches du trade d'un compte qui bouge
+ATTENTE_BLOCS = 1.5      # secondes sans rien trouver avant de lire les blocs eux-mêmes
+BLOCS_MAX = 6            # Solana n'en donne pas plus en dix secondes. D'habitude, il y en a trois à lire
+PAUSES_BLOC = 0.5, 1, 2  # secondes entre deux essais, si le serveur qui répond n'a pas encore ce bloc
+REFUS_S = 10             # secondes à attendre quand Solana refuse une de ces questions, dont il accepte peu :
+RARES = "getSignaturesForAddress", "getBlock"  # dix listes et six blocs en dix secondes
 RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
 ARCHIVES = 60            # secondes laissées à Solana quand il doit fouiller ses archives
 SILENCE_MAX = 600        # secondes sans réponse de Solana avant de prévenir sur Telegram
@@ -152,6 +157,10 @@ class ErreurApi(Exception):
     """Service injoignable ou en erreur : on ne sait pas."""
 
 
+class Refus(ErreurApi):
+    """Ce service trouve qu'on lui pose trop de questions."""
+
+
 class SansRoute(ErreurApi):
     """Jupiter répond qu'il ne peut pas échanger ce token."""
 
@@ -159,6 +168,7 @@ class SansRoute(ErreurApi):
 # ---------------------------------------------------------------- réseau
 
 LIENS = deque()  # connexions avec Solana restées ouvertes, et libres en ce moment
+REFUS = {}       # {question rare : heure à laquelle Solana l'acceptera de nouveau}
 
 
 def connecter(url):
@@ -214,7 +224,7 @@ def demander(req, delai):
         return texte
 
 
-def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2)):
+def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2), lire=json.loads):
     """`patience` : secondes avant chaque nouvel essai, si le service répond qu'on lui en demande trop."""
     # Les messages d'erreur ne citent que l'hôte : l'URL peut contenir une clé.
     hote = urllib.parse.urlsplit(url).hostname
@@ -226,9 +236,9 @@ def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2)):
     for attente in (*patience, 0):
         try:
             if url == RPC_URL:
-                return json.loads(demander(req, delai))
+                return lire(demander(req, delai))
             with urllib.request.urlopen(req, timeout=delai) as r:
-                return json.loads(r.read())
+                return lire(r.read())
         except urllib.error.HTTPError as e:
             if e.code == 429 and attente:
                 time.sleep(attente)
@@ -236,7 +246,7 @@ def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2)):
             detail = e.read().decode("utf-8", "replace")[:300]
             if e.code == 400 and ("ROUTE" in detail.upper() or "NOT_TRADABLE" in detail.upper()):
                 raise SansRoute(f"{hote} : aucune route") from None
-            raise ErreurApi(f"{hote} : code {e.code} {detail[:120].strip()}") from None
+            raise (Refus if e.code == 429 else ErreurApi)(f"{hote} : code {e.code} {detail[:120].strip()}") from None
         except (OSError, ValueError, http.client.HTTPException) as e:
             raise ErreurApi(f"{hote} : {type(e).__name__}") from None
 
@@ -265,8 +275,28 @@ def infos_token(mint):
     raise SansRoute("token inconnu de Jupiter")
 
 
+def solana(methode, *params, patience=(0.5, 1, 2), **options):
+    """La réponse complète de Solana. Il compte aussi les questions qu'il refuse, et insister prolonge le refus : une
+    question rare n'est donc plus posée pendant les dix secondes qui suivent."""
+    for attente in (*patience, 0):
+        try:
+            if time.time() < REFUS.get(methode, 0):
+                raise Refus(f"{methode} : code 429 il y a moins de {REFUS_S} s")
+            try:
+                return http_json(RPC_URL, patience=(), corps={
+                    "jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, **options)
+            except Refus:
+                if methode in RARES:
+                    REFUS[methode] = time.time() + REFUS_S
+                raise
+        except Refus:
+            if not attente:
+                raise
+        time.sleep(attente)
+
+
 def rpc(methode, *params, **options):
-    r = http_json(RPC_URL, corps={"jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, **options)
+    r = solana(methode, *params, **options)
     if "result" not in r:
         raise ErreurApi(f"Solana {methode} : {str(r.get('error'))[:120]}")
     return r["result"]
@@ -286,6 +316,21 @@ def lire_transaction(signature):
             erreur = e
         time.sleep(0.4)
     raise ErreurApi(f"transaction {signature[:8]}… non lue ({erreur})")
+
+
+def trades_du_bloc(bloc, compte):
+    """Les transactions de ce bloc qui touchent ce compte. Un bloc pèse jusqu'à dix mégaoctets : on y cherche l'adresse
+    comme dans un texte, car un petit serveur n'a pas la mémoire qu'il faut pour le déplier."""
+    texte = solana("getBlock", bloc, {
+        "encoding": "json", "transactionDetails": "accounts", "rewards": False, "commitment": "confirmed",
+        "maxSupportedTransactionVersion": 1}, delai=15, patience=(), lire=bytes)
+    if b'"transactions"' not in texte:
+        if b"skipped" in texte:
+            return []  # personne n'a écrit ce bloc-là
+        raise ErreurApi(f"Solana getBlock : {texte[:150].decode('utf-8', 'replace')}")
+    adresse = f'"pubkey":"{compte}"'.encode()
+    return [re.search(rb'"signatures":\["(\w+)"', tx)[1].decode()
+            for tx in texte.split(b'"transaction":{')[1:] if adresse in tx]
 
 
 def solde_token(wallet, mint, bloc=0):
@@ -820,15 +865,18 @@ class Copieur:
         """Les meilleurs traders, plus ceux dont on tient encore une position."""
         return self.traders | {p["trader"] for p in self.p.positions.values()}
 
+    def retenir(self, cle, resultat):
+        self.vues[cle] = resultat
+        while len(self.vues) > 5000:
+            self.vues.popitem(last=False)
+
     async def sur_signature(self, wallet, signature):
         """Traite une transaction, une seule fois. Renvoie "ordre", "rien", ou "" si une panne oblige à y revenir."""
         if signature in self.p.e["reperes"].get(wallet, {}).get("faits", ()):
             return "ordre"  # copié avant un redémarrage
         cle = wallet, signature
         if cle not in self.vues:
-            self.vues[cle] = asyncio.ensure_future(self._traiter(wallet, signature))
-            if len(self.vues) > 5000:
-                self.vues.popitem(last=False)
+            self.retenir(cle, asyncio.ensure_future(self._traiter(wallet, signature)))
         resultat = self.vues[cle]
         if not isinstance(resultat, str):
             try:
@@ -913,11 +961,12 @@ class Copieur:
         perdu = any(s["blockTime"] < repere["heure"] for s in liste)
         return liste, [s for s in liste if s["blockTime"] >= repere["heure"] + perdu]
 
-    async def regarder(self, wallet, bloc, compte):
-        """Ce compte à lui a bougé après ce bloc : trouve tout de suite pourquoi. Ses dernières transactions sont sous la
-        main de Solana, mais en demander une de trop l'envoie fouiller ses archives, et il met parfois dix secondes
-        ou davantage. On demande donc en même temps la dernière, les deux et les quatre dernières."""
-        trouve = asyncio.Event()
+    async def regarder(self, wallet, bloc, compte, fin=0):
+        """Ce compte à lui a bougé après ce bloc, et au plus tard au bloc `fin` : trouve tout de suite pourquoi. Ses
+        dernières transactions sont sous la main de Solana, mais en demander une de trop l'envoie fouiller ses archives,
+        et il met parfois dix secondes ou davantage. On demande donc en même temps la dernière et les deux dernières."""
+        self.priorite = time.time() + 15  # la recherche de traders se sert des mêmes listes
+        trouve, refus = asyncio.Event(), asyncio.Event()
 
         async def demander(limite):
             try:
@@ -928,30 +977,61 @@ class Copieur:
                         rpc, "getSignaturesForAddress", compte, {"commitment": "confirmed", "limit": limite},
                         patience=()) if s["slot"] > bloc]
             except ErreurApi:
-                return  # on redemande bientôt, et une relecture complète passera derrière
+                refus.set()
+                return
             if any(s["slot"] > bloc for s in nouvelles):
                 trouve.set()
-            await asyncio.gather(*(self.sur_signature(wallet, s["signature"])
+            if 1 < limite == len(nouvelles) < 20:  # il y en a peut-être encore d'autres
+                self.lancer(demander(2 * limite))
+            await asyncio.gather(*(self.prevenu(wallet, s["signature"])
                                    for s in reversed(nouvelles) if not s.get("err")))
 
-        for pause in PAUSES_RECHERCHE:
-            # Solana l'a déjà annoncé lui-même ? Un dernier regard suffit, au cas où il y aurait eu deux trades.
-            annonce = self.annonces.get(wallet, 0) > bloc
-            for limite in (4,) if annonce else (1, 2, 4):
-                self.lancer(demander(limite))
-            if annonce:
-                return
+        async def fouiller():
+            """Solana refuse ses listes, ou elles ne montrent encore rien. Mais le trade est dans l'un de ces blocs."""
             try:
-                return await asyncio.wait_for(trouve.wait(), pause)
+                await asyncio.wait_for(refus.wait(), ATTENTE_BLOCS)
             except TimeoutError:
                 pass
+            vues = 0
+            for n in range(bloc + 1, fin + 1):  # tous : après un dépôt, il y a peut-être l'achat
+                for pause in (*PAUSES_BLOC, 0):
+                    try:
+                        signatures = await asyncio.to_thread(trades_du_bloc, n, compte)
+                        break
+                    except ErreurApi:  # ce serveur-là ne l'a pas encore
+                        await asyncio.sleep(pause)
+                else:
+                    return
+                for s in signatures:
+                    self.lancer(self.prevenu(wallet, s))
+                vues += len(signatures)
+            if vues:
+                trouve.set()
+
+        blocs = self.lancer(fouiller()) if 0 < fin - bloc <= BLOCS_MAX else None
+        try:
+            for pause in PAUSES_RECHERCHE:
+                # Solana l'a déjà annoncé lui-même ? Un dernier regard suffit, au cas où il y aurait eu deux trades.
+                annonce = self.annonces.get(wallet, 0) > bloc
+                for limite in (4,) if annonce else (1, 2):
+                    self.lancer(demander(limite))
+                if annonce:
+                    return
+                try:
+                    return await asyncio.wait_for(trouve.wait(), pause)
+                except TimeoutError:
+                    pass
+        finally:
+            if blocs:
+                blocs.cancel()
 
     async def rattraper(self, wallet):
         """Relit la liste complète de ce que ce wallet a fait depuis le repère, dans l'ordre. C'est sûr, mais
         parfois lent."""
         neuf = not self.repere(wallet)["signature"]
         try:
-            liste, nouvelles = await self.signatures(wallet, 20 if neuf else 1000, delai=ARCHIVES)
+            liste, nouvelles = await self.signatures(
+                wallet, 20 if neuf else 1000, delai=ARCHIVES, patience=(REFUS_S, REFUS_S))
         except ErreurApi as e:
             if wallet not in self.muets:  # une seule ligne par panne
                 self.muets.add(wallet)
@@ -1500,7 +1580,8 @@ class Copieur:
                 self.comptes[w] = time.time() - 3300, self.comptes.get(w, (0, []))[1]
 
     async def bouges(self, wallets):
-        """{wallet: (dernier bloc où il n'avait pas bougé, ce qui a bougé)}, si ses SOL ou ses dollars viennent de changer.
+        """{wallet: (dernier bloc où il n'avait pas bougé, ce qui a bougé, bloc où on l'a vu)}, si ses SOL ou ses
+        dollars viennent de changer.
         Une seule question pour tous, et Solana y répond toujours vite."""
         await self.relire_comptes([w for w in wallets if w not in self.comptes])
         vieux = [w for w in wallets if time.time() - self.comptes[w][0] > 3600]
@@ -1522,7 +1603,8 @@ class Copieur:
         for w in wallets:
             for compte, etat in soldes[w][1].items():
                 if w in avant and avant[w][1].get(compte, etat) != etat:
-                    bouges[w] = avant[w][0], compte  # ses dollars plutôt que ses SOL, si les deux ont bougé
+                    # ses dollars plutôt que ses SOL, si les deux ont bougé
+                    bouges[w] = avant[w][0], compte, soldes[w][0]
         return bouges
 
     async def boucle_veille(self):
@@ -1532,17 +1614,20 @@ class Copieur:
         while True:
             wallets = sorted(self.wallets())
             try:
-                for w, (bloc, compte) in (await self.bouges(wallets)).items():
-                    self.lancer(self.regarder(w, bloc, compte))
+                for w, trouve in (await self.bouges(wallets)).items():
+                    self.lancer(self.regarder(w, *trouve))
                 depuis = 0
             except ErreurApi as e:
                 if not depuis:  # une seule ligne par panne
                     print(f"Comptes des traders illisibles : {e}", flush=True)
                 depuis = depuis or time.time()
-            rythme = RELECTURE_S * max(1, len(wallets) / 5)  # Solana n'accepte qu'une question par seconde
-            for w in wallets:
-                if (w not in relectures or relectures[w].done()) and time.time() - relus.get(w, 0) > rythme:
-                    relus[w], relectures[w] = time.time(), self.lancer(self.rattraper(w))
+            # Une relecture à la fois : ensemble, elles prendraient toutes les listes que Solana accepte, et un trade
+            # fait à ce moment-là attendrait derrière. Au démarrage, une par seconde, pour les voir tous.
+            libres = [w for w in wallets if w not in relectures or relectures[w].done()]
+            w = min(libres, key=lambda w: relus.get(w, 0), default=None)
+            ecart = RELECTURE_S / (min(5, len(wallets)) if w in relus else 30)
+            if w and time.time() - max(relus.values(), default=0) > ecart:
+                relus[w], relectures[w] = time.time(), self.lancer(self.rattraper(w))
             # Tant que la ligne directe marche, on voit quand même les trades.
             silence = time.time() - max(depuis, self.en_ligne) if depuis else 0
             if prevenu != (silence > SILENCE_MAX):
@@ -1573,7 +1658,11 @@ class Copieur:
                 print(f"Ligne directe avec Solana coupée : {e}", flush=True)
             await asyncio.sleep(pause or 1)
 
-    def annoncer(self, wallet, signature, bloc):
+    def annoncer(self, wallet, signature, bloc, inutile=False):
+        if inutile:  # un robot cite parfois un wallet cent fois en dix secondes : tout lire retarderait les vrais trades
+            if (wallet, signature) not in self.vues:
+                self.retenir((wallet, signature), "rien")
+            return
         self.annonces[wallet] = max(bloc, self.annonces.get(wallet, 0))
         self.lancer(self.prevenu(wallet, signature))
 

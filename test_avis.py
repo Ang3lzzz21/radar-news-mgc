@@ -10,6 +10,7 @@ import pytest
 import avis
 
 A, B = "A" * 44, "B" * 44
+TOKENS = "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]"  # dans le journal de chaque trade
 
 
 def trame(contenu, code=1, dernier=True):
@@ -20,9 +21,10 @@ def trame(contenu, code=1, dernier=True):
     return bytes([dernier << 7 | code]) + taille + contenu
 
 
-def annonce(numero, signature, erreur=None, journal=""):
+def annonce(numero, signature, erreur=None, journal=TOKENS):
     return json.dumps({"jsonrpc": "2.0", "method": "logsNotification", "params": {"subscription": numero, "result": {
-        "context": {"slot": 5}, "value": {"signature": signature, "err": erreur, "logs": [journal]}}}}).encode()
+        "context": {"slot": 5}, "value": {"signature": signature, "err": erreur, "logs": ["Program log: oui", journal]}
+    }}}).encode()
 
 
 class Solana:
@@ -81,7 +83,8 @@ def ecouter(solana, secondes=1.0, wallets=(A, B)):
         async with solana:
             fin = asyncio.get_running_loop().time() + secondes
             try:
-                await avis.ecouter(solana.url, wallets, lambda *t: trades.append(t),
+                await avis.ecouter(solana.url, wallets,
+                                   lambda w, s, bloc, inutile: trades.append((w, s, "inutile" if inutile else bloc)),
                                    lambda: asyncio.get_running_loop().time() < fin)
             except avis.Coupee as e:
                 return str(e)
@@ -97,12 +100,14 @@ def vite(monkeypatch):
 
 def test_trades_annonces():
     """Chaque transaction réussie, au nom du bon wallet, même longue, en morceaux, ou coupée par un « coucou »."""
-    long = annonce(101, "S3", journal="x" * 70_000)
+    long = annonce(101, "S3", journal=TOKENS + "x" * 70_000)
     s = Solana([trame(annonce(100, "S1")), trame(annonce(101, "S2", {"InstructionError": [0, "Custom"]})),
                 trame(annonce(999, "INCONNU")), trame(long[:100], 1, False), trame(b"ici ?", 9),
                 trame(long[100:40_000], 0, False), trame(b"", 10), trame(long[40_000:], 0),
-                trame(annonce(100, "S4", journal="y" * 300))])
-    assert ecouter(s, .3) == ([(A, "S1", 5), (B, "S3", 5), (A, "S4", 5)], None)
+                trame(annonce(100, "S4", journal="Program FxrCvG7e invoke [1]")),  # un robot qui cite ce wallet
+                trame(annonce(100, "S5", journal="Log truncated" + "y" * 300))])
+    assert ecouter(s, .3) == ([(A, "S1", 5), (B, "S3", 5), (A, "S4", "inutile"), (A, "S5", 5)], None)
+    assert not avis.sans_token([]) and not avis.sans_token(None)  # dans le doute, on lit la transaction
     assert [json.loads(m)["params"][0] for code, m in s.recus if code == 1] == [{"mentions": [A]}, {"mentions": [B]}]
     assert (10, b"ici ?") in s.recus
     assert s.appels[0].startswith("GET /v2?api-key=SECRET HTTP/1.1\r\nHost: 127.0.0.1:")

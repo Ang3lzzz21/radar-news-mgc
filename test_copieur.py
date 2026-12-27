@@ -184,6 +184,7 @@ def test_service_sature_et_sans_route(monkeypatch):
         return io.BytesIO(corps)
     monkeypatch.setattr(c.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(c, "demander", lambda req, delai: urlopen(req, delai).read())
+    monkeypatch.setattr(c, "REFUS", {})
     pauses = []
     monkeypatch.setattr(c.time, "sleep", pauses.append)
     assert c.coter(WSOL, M, 1) == 7 and pauses == [0.5, 1]
@@ -197,6 +198,49 @@ def test_service_sature_et_sans_route(monkeypatch):
     with pytest.raises(c.ErreurApi, match="code 429"):  # la recherche, elle, n'est pas pressée
         c.rpc("getTransaction", "S", delai=60, patience=(10, 20))
     assert pauses == [10, 20] and not reponses
+
+
+def test_question_rare(monkeypatch):
+    """Insister prolongerait le refus de Solana : on attend dix secondes, et seulement pour cette question-là."""
+    posees, heure = [], [1000.0]
+
+    def demander(req, delai):
+        posees.append((json.loads(req.data)["method"], heure[0]))
+        if heure[0] < 1005:
+            raise urllib.error.HTTPError(req.full_url, 429, "x", {}, io.BytesIO(b"trop"))
+        return b'{"result": 7}'
+    monkeypatch.setattr(c, "demander", demander)
+    monkeypatch.setattr(c, "REFUS", {})
+    monkeypatch.setattr(c.time, "time", lambda: heure[0])
+    monkeypatch.setattr(c.time, "sleep", lambda s: heure.__setitem__(0, heure[0] + s))
+    with pytest.raises(c.ErreurApi, match="code 429"):
+        c.rpc("getSignaturesForAddress", W)
+    assert posees == [("getSignaturesForAddress", 1000)] and heure == [1003.5]
+    with pytest.raises(c.ErreurApi, match="^getSignaturesForAddress : code 429"):  # et non « Solana… » : un non définitif
+        c.rpc("getSignaturesForAddress", W, patience=())
+    assert c.rpc("getMultipleAccounts", [W]) == 7           # celle-là, il l'accepte cinquante fois : on insiste
+    assert [m for m, _ in posees[1:]] == ["getMultipleAccounts"] * 3
+    assert c.rpc("getSignaturesForAddress", W, patience=(10, 10)) == 7 and posees[-1][1] == heure[0] == 1013.5 + 1.5
+
+
+def test_trades_du_bloc(monkeypatch):
+    """Cherche dans la réponse de Solana telle qu'il l'envoie, sans la déplier."""
+    def transaction(signature, *comptes):
+        cles = [{"pubkey": k, "signer": False, "source": "transaction", "writable": True} for k in comptes]
+        return {"meta": {"err": None, "postTokenBalances": [{"mint": M, "owner": W}]},
+                "transaction": {"accountKeys": cles, "signatures": [signature, "seconde"]}, "version": 0}
+    reponse = {"jsonrpc": "2.0", "id": 1, "result": {"blockTime": 1, "transactions": [
+        transaction("a1", "autre", W), transaction("b2", "autre"), transaction("c3", W, W + "x")]}}
+    demandes = []
+    monkeypatch.setattr(c, "demander", lambda req, delai: demandes.append(json.loads(req.data)) or json.dumps(
+        reponse, separators=(",", ":")).encode())
+    assert c.trades_du_bloc(5, W) == ["a1", "c3"] and c.trades_du_bloc(5, "personne") == []
+    assert demandes[0]["method"] == "getBlock" and demandes[0]["params"][0] == 5
+    reponse = {"error": {"code": -32007, "message": "Slot 5 was skipped, or missing due to ledger jump"}}
+    assert c.trades_du_bloc(5, W) == []
+    reponse = {"error": {"code": -32004, "message": "Block not available for slot 5"}}
+    with pytest.raises(c.ErreurApi, match="Block not available"):
+        c.trades_du_bloc(5, W)
 
 
 def test_connexion_gardee(monkeypatch):
@@ -641,8 +685,10 @@ class Chaine:
         self.bloc = None                                # serveur en retard
         self.demandes, self.quota = [], 10**6           # listes demandées, et combien Solana en accepte
         self.compte = "dollars"                         # celui avec lequel le trader paie
+        self.blocs, self.sans_bloc = [], 0              # blocs lus en entier, et combien de fois Solana ne les a pas encore
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "lire_transaction", self.lire)
+        monkeypatch.setattr(c, "trades_du_bloc", self.lire_bloc)
 
     def ajouter(self, signature, t, age=None):
         t["blockTime"] = int(time.time()) - (60 * (80 - len(self.txs)) if age is None else age)
@@ -672,6 +718,12 @@ class Chaine:
             raise c.ErreurApi("api.mainnet-beta.solana.com : TimeoutError")
         return [{"signature": n, "err": self.txs[n]["meta"]["err"], "blockTime": self.txs[n]["blockTime"],
                  "slot": self.txs[n]["slot"]} for n in noms]
+
+    def lire_bloc(self, bloc, compte):
+        self.blocs.append(bloc)
+        if len(self.blocs) <= self.sans_bloc:
+            raise c.ErreurApi("Block not available for slot 2")
+        return [n for n, t in self.txs.items() if t["slot"] == bloc and compte == self.compte]
 
     def lire(self, signature):
         self.lues.append(signature)
@@ -837,7 +889,7 @@ def test_archives_en_panne(bot, monkeypatch, compte):
     chaine.compte = compte
     for n in range(20):
         chaine.ajouter(f"VIEUX {n}", tx(**ACHAT))
-    chaine.recentes = 0
+    chaine.recentes, chaine.sans_bloc = 0, 10**6        # aucun bloc non plus
     veiller(bot, lambda: W in bot.muets and W in bot.soldes)  # trader tout juste choisi, mais sa liste est illisible
     bot.p.e["reperes"][W]["heure"] -= 5
 
@@ -868,6 +920,25 @@ def test_archives_en_panne(bot, monkeypatch, compte):
     veiller(b, lambda: b.p.e["reperes"][W]["signature"] == "V")
     assert set(chaine.lues[len(lues):]) <= {"PUB"} and b.p.positions[F]["quantite"] == reste
     assert b.p.e["reperes"][W]["faits"] == []
+
+
+def test_relectures_etalees(bot, monkeypatch):
+    """Une relecture à la fois : ensemble, elles prendraient toutes les listes que Solana accepte."""
+    vite(monkeypatch)
+    monkeypatch.setattr(c, "RELECTURE_S", 0.6)
+    Chaine(monkeypatch)
+    bot.traders, relues = {W, "a", "b"}, []
+
+    async def rattraper(w):
+        relues.append((w, time.time()))
+        while w == "a" and len(relues) < 7:             # Solana fouille ses archives : les autres n'attendent pas
+            await asyncio.sleep(.01)
+    monkeypatch.setattr(bot, "rattraper", rattraper)
+    veiller(bot, lambda: len(relues) == 7)
+    noms, heures = [w for w, _ in relues], [h for _, h in relues]
+    assert sorted(noms[:3]) == sorted(bot.traders) and heures[2] - heures[0] < .3   # au démarrage, tous sans attendre
+    assert noms[3:] == [w for w in noms[:3] if w != "a"] * 2
+    assert all(b - a > .15 for a, b in zip(heures[2:], heures[3:]))
 
 
 def test_achat_vu_apres_la_vente(bot, monkeypatch):
@@ -904,7 +975,37 @@ def test_depot_puis_achat(bot, monkeypatch):
             chaine.ajouter("A", tx(**ACHAT), age=0)
         return F in bot.p.positions
     veiller(bot, fin)
-    assert chaine.lues == ["DEPOT", "A"] and chaine.demandes == ["dollars"] * 6
+    assert chaine.lues == ["DEPOT", "A"] and chaine.demandes == ["dollars"] * 4
+
+
+def test_listes_refusees(bot, monkeypatch):
+    """Solana refuse ses listes juste au moment d'un achat : on trouve l'achat dans le bloc où il se cache. Et si Jupiter
+    flanche à ce moment-là, on réessaie sans attendre la relecture suivante."""
+    vite(monkeypatch)
+    for nom in ("PAUSES_AVIS", "PAUSES_BLOC"):
+        monkeypatch.setattr(c, nom, (0.01, 0.01))
+    chaine = Chaine(monkeypatch)
+    chaine.ajouter("VIEUX", tx(**ACHAT))
+    veiller(bot, lambda: bot.p.e["reperes"].get(W, {}).get("signature") == "VIEUX" and W in bot.soldes)
+    monkeypatch.setattr(bot, "rattraper", lambda w: asyncio.sleep(0))
+    infos, pannes = c.infos_token, [c.ErreurApi("code 429")]
+    monkeypatch.setattr(c, "infos_token", lambda m: infos(m) if not pannes else (_ for _ in ()).throw(pannes.pop()))
+    chaine.quota, chaine.sans_bloc, bot.priorite = 0, 2, 0
+    chaine.ajouter("RATE", tx(err="refusé"), age=0)
+    chaine.ajouter("A", tx(**ACHAT), age=0)
+    veiller(bot, lambda: F in bot.p.positions, 1)
+    assert chaine.blocs == [2, 2, 2, 3] and not pannes      # deux serveurs n'avaient pas encore le bloc 2
+    assert time.time() + 10 < bot.priorite                  # la recherche de traders attend
+
+    # La veille n'avait plus de réponse depuis longtemps : il y aurait trop de blocs à lire.
+    chaine.blocs.clear()
+    asyncio.run(asyncio.wait_for(bot.regarder(W, 2, "dollars", 2 + c.BLOCS_MAX + 1), 2))
+    assert not chaine.blocs
+    chaine.quota = 10**6                                    # une liste, même vide, vaut mieux que des blocs
+    monkeypatch.setattr(c, "ATTENTE_BLOCS", 0.1)
+    monkeypatch.setattr(c, "PAUSES_RECHERCHE", (0.01,) * 5)
+    asyncio.run(asyncio.wait_for(bot.regarder(W, 3, "dollars", 4), 2))
+    assert not chaine.blocs
 
 
 def test_solana_previent(bot, monkeypatch):
@@ -972,7 +1073,16 @@ def test_solana_previent(bot, monkeypatch):
     asyncio.run(regarder(1))
     assert bot.annonces == {W: 2} and demandes == [4]
     asyncio.run(regarder(2))
-    assert len(demandes) == 1 + 60
+    assert len(demandes) == 1 + 40
+
+
+def test_annonce_inutile(bot, monkeypatch):
+    """Des robots citent un wallet cent fois en dix secondes. On ne lit rien de tout ça, et on ne le retient pas sans fin."""
+    chaine = Chaine(monkeypatch)
+    for n in range(5010):
+        bot.annoncer(W, f"ROBOT {n}", 3, True)
+    assert asyncio.run(bot.sur_signature(W, "ROBOT 5009")) == "rien"  # la relecture suivante la verra dans la liste
+    assert not chaine.lues and not bot.annonces and len(bot.vues) == 5000
 
 
 def test_bouges(bot, monkeypatch):
@@ -982,15 +1092,15 @@ def test_bouges(bot, monkeypatch):
     bouges = lambda: asyncio.run(bot.bouges([W, "autre"]))
     assert bouges() == bouges() == {}
     chaine.ajouter("A", tx(**ACHAT))
-    assert bouges() == {W: (1, "dollars"), "autre": (1, "dollars")} and bouges() == {}
+    assert bouges() == {W: (1, "dollars", 2), "autre": (1, "dollars", 2)} and bouges() == {}
     chaine.bloc = 1
     assert bouges() == {}
     bot.bloc = bot.bloc[0] - 61, bot.bloc[1]            # toujours « en retard » : c'est l'autre qui s'était trompé
-    assert bouges() == {W: (2, "dollars"), "autre": (2, "dollars")}
+    assert bouges() == {W: (2, "dollars", 1), "autre": (2, "dollars", 1)}
     chaine.bloc = None
-    assert bouges() == {W: (1, "dollars"), "autre": (1, "dollars")}
+    assert bouges() == {W: (1, "dollars", 2), "autre": (1, "dollars", 2)}
     chaine.ajouter("B", tx(**ACHAT))
-    assert bouges() == {W: (2, "dollars"), "autre": (2, "dollars")} and asyncio.run(bot.bouges([])) == {}
+    assert bouges() == {W: (2, "dollars", 3), "autre": (2, "dollars", 3)} and asyncio.run(bot.bouges([])) == {}
 
     # Une heure après, Solana ne retrouve plus leurs comptes en dollars : la veille continue avec ceux qu'elle connaît.
     demandes, panne = [], True
