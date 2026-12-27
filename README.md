@@ -141,7 +141,6 @@ Plus de 28 000 wallets ont été passés au crible, et les trades de 21 000 d'en
 | miloshquant | 49 | +24 % (entre +5 % et +43 %) | 49 % | 7 % |
 | Dgv3…tJKT | 49 | +19 % (entre +3 % et +35 %) | 59 % | 6 % |
 | ALxK…yK19 | 143 | +6 % (entre −1 % et +13 %) | 47 % | 3 % |
-| 98Vk…AmdQ | 15 | +54 % (entre +11 % et +97 %) | 67 % | 2 % |
 | 2CaG…76gF, avec son ancien wallet | 45 | +16 % (entre −2 % et +34 %) | 42 % | 2 % |
 | J7nr…hNPZ | 84 | +10 % (entre −3 % et +23 %) | 32 % | 1 % |
 | 4CdL…jLF7 | 14 | +64 % (entre +9 % et +119 %) | 50 % | 1 % |
@@ -150,13 +149,13 @@ Plus de 28 000 wallets ont été passés au crible, et les trades de 21 000 d'en
 
 Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai quand, après au moins 10 copies fictives, il gagne et a au moins deux chances sur trois d'être vraiment bon.
 
-Attention à xGCX…Xmkg, AKzv…jgjZ, 6K9g…EUDu, Dgv3…tJKT et 98Vk…AmdQ : ils achètent presque toujours les mêmes coins, qui viennent sans doute d'une même équipe. Elle en lance plusieurs par semaine et achète elle-même la moitié des tokens à la naissance. Le prix monte pendant quelques minutes ou quelques heures, puis elle vend tout d'un coup : ces coins finissent presque tous à zéro. Ces cinq traders sont donc un seul pari, pas cinq : ils gagnent, perdent ou s'arrêtent ensemble. Pour eux, et pour les wallets trouvés autour d'eux, le copieur accepte que quelques wallets, ou le créateur du coin, détiennent autant de tokens, mais il ne leur laisse pas plus de cinq places sur dix.
+Attention à xGCX…Xmkg, AKzv…jgjZ, 6K9g…EUDu et Dgv3…tJKT : ils achètent presque toujours les mêmes coins, qui viennent sans doute d'une même équipe. Elle en lance plusieurs par semaine et achète elle-même la moitié des tokens à la naissance. Le prix monte pendant quelques minutes ou quelques heures, puis elle vend tout d'un coup : ces coins finissent presque tous à zéro. Ces quatre traders sont donc un seul pari, pas quatre : ils gagnent, perdent ou s'arrêtent ensemble. Pour eux, et pour les wallets trouvés autour d'eux, le copieur accepte que quelques wallets, ou le créateur du coin, détiennent autant de tokens, mais il ne leur laisse pas plus de cinq places sur dix.
 
 Il ne les copie que si le coin est encore petit : 200 SOL de valeur totale au plus, soit environ 12 000 $. Plus on achète ces coins bas, plus on gagne : sur dix wallets qui y jouent, les copies ont rapporté 57 % en moyenne sous 130 SOL, 14 % entre 130 et 200 SOL, et fait perdre 10 % au-dessus. Leurs notes, dans le tableau, tiennent compte de cette limite.
 
 Il les revend dès que le coin vaut 280 SOL, soit environ 17 000 $, même si le trader garde les siens. En décembre 2026, dix de ces coins sur dix-sept ont plafonné entre 300 et 351 SOL, et deux seulement sont montés plus haut : attendre rapporte peu, et ils peuvent s'effondrer à tout moment. Sur 374 copies relues, vendre là aurait rapporté 3 % de plus par copie en moyenne.
 
-Derrière xGCX…Xmkg, il y a une seule personne et au moins quinze wallets, qui envoient tous leur argent au même compte d'échange. Elle a acheté presque tous les coins de cette équipe depuis juillet 2026, le plus souvent dans la minute qui suit leur naissance : elle en fait peut-être partie. Son passé est donc bien plus long que celui de ce wallet, ouvert en novembre : la copier aurait rapporté chaque mois depuis juillet. Rien ne dit que cette équipe continuera pareil. Comme cette personne change souvent de wallet, le bot sait chercher le suivant (point 4, plus bas).
+Derrière xGCX…Xmkg, il y a une seule personne et au moins seize wallets, qui envoient tous leur argent au même compte d'échange. Elle a acheté presque tous les coins de cette équipe depuis juillet 2026, le plus souvent dans la minute qui suit leur naissance : elle en fait peut-être partie. Son passé est donc bien plus long que celui de ce wallet, ouvert en novembre : la copier aurait rapporté chaque mois depuis juillet. Rien ne dit que cette équipe continuera pareil. Comme cette personne change souvent de wallet, le bot sait chercher le suivant (point 4, plus bas). En décembre, elle a racheté dix-sept de ces coins avec un deuxième wallet, 98Vk…AmdQ, environ trente secondes après le premier et pour une centaine de dollars à chaque fois : elle y a gagné environ 750 $ en trois semaines. Acheter un peu après elle a donc vraiment marché ce mois-là.
 
 Chaque trader a son propre essai : si deux d'entre eux achètent le même coin, le bot en fait deux copies fictives, et chacune est vendue quand le sien vend. Avec du vrai argent, il n'achète jamais deux fois le même coin en même temps.
 

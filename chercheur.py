@@ -72,7 +72,7 @@ ESPOIR_J, ESPOIR = 10, 0.002  # ou moins, si ses chances d'être bon dépassent 
 SILENCE_J = 4            # jours sans trade avant de chercher si un trader suivi continue avec un autre wallet
 SUITE_H, SUITE_COINS = 6, 2  # heures entre deux de ces recherches ; coins qu'il doit avoir achetés depuis
 ENVOIS_LUS = 300         # transactions relues sur son compte d'échange : environ un mois
-ENVOI_MIN = 0.2          # SOL
+ENVOI_MIN = 0.2, 12      # SOL, dollars
 
 
 def solde(tx, wallet, mint, cle):
@@ -174,7 +174,7 @@ class Chercheur:
         self.e.setdefault("espoirs", {})  # {wallet: [jour où le revoir, pseudo]}
         self.e.setdefault("achats", [])   # [heure, trader, coin, signature, souple] : achats à regarder de plus près
         self.e.setdefault("autour", {})   # {coin: [souple, {wallet qui l'a acheté avec un trader suivi : heure}]}
-        self.e.setdefault("echanges", {})  # {compte d'échange : {"vu": heure, "lu": signature, "envois": {wallet: heure}}}
+        self.e.setdefault("echanges", {})  # {compte d'échange : {"vu": heure, "lus": {compte: signature}, "envois": {wallet: heure}}}
         date, *lus = (DEJA_LUS.read_text(encoding="utf-8") if DEJA_LUS.exists() else "").split() or [""]
         self.lus = set(lus) if date > c.jour(-REVOIR_J) else set()
 
@@ -314,7 +314,7 @@ class Chercheur:
         """La fiche du wallet avec lequel continue un trader suivi qui s'est tu, sinon None. Les meilleurs changent
         souvent de wallet pour ne pas être copiés, mais envoient toujours leur argent au même compte d'échange."""
         for fiche, dernier, connus in self.silencieux():
-            echange = self.e["echanges"].setdefault(fiche["echange"], {"vu": 0, "lu": "", "envois": {}})
+            echange = self.e["echanges"].setdefault(fiche["echange"], {"vu": 0, "envois": {}})
             if time.time() - echange["vu"] < SUITE_H * 3600:
                 continue
             echange["vu"] = time.time()
@@ -335,19 +335,30 @@ class Chercheur:
         return None
 
     def lire_envois(self, adresse, echange):
-        """Note les wallets qui ont envoyé des SOL à cette adresse depuis la dernière fois, et l'heure de leur premier envoi."""
-        depuis = {"until": echange["lu"]} if echange["lu"] else {}
-        liste = self.lire("getSignaturesForAddress", adresse, {"limit": ENVOIS_LUS, **depuis})
-        for s in reversed([s for s in liste if not s["err"]]):
-            tx = self.transaction(s["signature"])
-            if not tx:
-                continue
-            soldes = {k["pubkey"]: apres - avant for k, avant, apres in zip(
-                tx["transaction"]["message"]["accountKeys"], tx["meta"]["preBalances"], tx["meta"]["postBalances"])}
-            if soldes.get(adresse, 0) >= ENVOI_MIN * c.LAMPORTS:
-                echange["envois"].setdefault(min(soldes, key=soldes.get), tx["blockTime"])
-        if liste:
-            echange["lu"] = liste[0]["signature"]
+        """Note les wallets qui ont envoyé de l'argent à cette adresse depuis la dernière fois, et l'heure de leur premier
+        envoi. Les dollars, monnaie de fomo, arrivent sur un autre compte."""
+        lus = echange.setdefault("lus", {})
+        for compte in [adresse, *self.comptes_dollars(adresse)]:
+            depuis = {"until": lus[compte]} if compte in lus else {}
+            liste = self.lire("getSignaturesForAddress", compte, {"limit": ENVOIS_LUS, **depuis})
+            for s in reversed([s for s in liste if not s["err"]]):
+                tx = self.transaction(s["signature"])
+                if not tx:
+                    continue
+                cles, meta = tx["transaction"]["message"]["accountKeys"], tx["meta"]
+                if compte == adresse:
+                    soldes = {k["pubkey"]: (apres - avant) / c.LAMPORTS
+                              for k, avant, apres in zip(cles, meta["preBalances"], meta["postBalances"])}
+                else:
+                    soldes = {w: (solde(tx, w, c.USDC, "postTokenBalances") - solde(tx, w, c.USDC, "preTokenBalances")) / 10**6
+                              for w in (adresse, *(k["pubkey"] for k in cles))}
+                qui = min(soldes, key=soldes.get)
+                # Il a signé son envoi. Un marché où cette personne vend un coin la paie aussi, mais ne signe rien.
+                if soldes.get(adresse, 0) >= ENVOI_MIN[compte != adresse] and any(
+                        k["signer"] for k in cles if k["pubkey"] == qui):
+                    echange["envois"].setdefault(qui, tx["blockTime"])
+            if liste:
+                lus[compte] = liste[0]["signature"]
 
     def coins_achetes(self, wallet, heure):
         """Combien de coins ce wallet a achetés depuis cette heure, d'après ses trente dernières transactions."""
@@ -436,6 +447,10 @@ class Chercheur:
                     if tx and (t := self.trade(tx, wallet)):
                         trades.append(t)
 
+    def comptes_dollars(self, wallet):
+        return [a["pubkey"] for a in self.lire("getTokenAccountsByOwner", wallet, {"mint": c.USDC},
+                                               {"encoding": "jsonParsed", "commitment": "confirmed"})["value"]]
+
     def mouvements(self, wallet):
         """Ses 1 000 dernières transactions, de la plus récente à la plus ancienne. Dans fomo on paie en dollars : le
         compte en dollars d'un trader ne montre que ses trades, alors que son wallet est plein de publicités et de
@@ -445,10 +460,8 @@ class Chercheur:
         reussies = [s for s in toutes if not s["err"]]
         if len(reussies) < SIGNATURES_MIN or time.time() - reussies[0]["blockTime"] > INACTIF_J * 86400:
             return toutes  # trop peu de trades, ou il a arrêté : le reste ne changerait rien
-        comptes = self.lire("getTokenAccountsByOwner", wallet, {"mint": c.USDC},
-                            {"encoding": "jsonParsed", "commitment": "confirmed"})["value"]
-        compte, dollars = max(((a["pubkey"], self.lire("getSignaturesForAddress", a["pubkey"], {"limit": PAGE}))
-                               for a in comptes), key=lambda cl: len(cl[1]), default=("", []))
+        compte, dollars = max(((a, self.lire("getSignaturesForAddress", a, {"limit": PAGE}))
+                               for a in self.comptes_dollars(wallet)), key=lambda cl: len(cl[1]), default=("", []))
         if len(dollars) < SIGNATURES_MIN:
             return toutes
         vues = {s["signature"] for s in dollars}

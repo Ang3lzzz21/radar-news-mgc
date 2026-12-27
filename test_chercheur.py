@@ -29,7 +29,7 @@ class Chaine:
         self.vite, self.achats = 0, {}                  # un coin sur tant est monté trop vite ; heure de chaque achat
         self.petits = 0                                 # un coin sur tant est acheté à sa naissance, sur pump.fun
         self.voisins = {}                               # {coin: (trades avant l'achat d'un trader suivi, trades après)}
-        self.envois = []                                # transactions du compte d'échange ECHANGE
+        self.envois, self.envois_dollars = [], []       # transactions du compte d'échange ECHANGE
         self.perdues = []                               # celles que le prochain serveur interrogé ne trouvera pas
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
@@ -114,13 +114,17 @@ class Chaine:
             liste += [{"signature": f"bruit {wallet[0]} {i} {k}", "err": None, "blockTime": heure} for k in range(self.bruit)]
         return liste
 
-    def envoi(self, wallet, sol, jours):
-        """Il y a tant de jours, ce wallet a envoyé tant de SOL au compte d'échange."""
-        s, heure, bouge = f"envoi {len(self.envois)}", time.time() - jours * JOUR, round(sol * 10**9)
-        self.envois.append({"signature": s, "err": None, "blockTime": heure})
+    def envoi(self, wallet, sol, jours, dollars=0, signe=True):
+        """Il y a tant de jours, ce wallet a envoyé tant de SOL, ou de dollars, au compte d'échange."""
+        liste, bouge = self.envois_dollars if dollars else self.envois, round(sol * 10**9)
+        s, heure = f"envoi {'$ ' * bool(dollars)}{len(liste)}", time.time() - jours * JOUR
+        liste.append({"signature": s, "err": None, "blockTime": heure})
         self.txs[s] = {"blockTime": heure, "transaction": {"message": {"accountKeys": [
-            {"pubkey": k} for k in ("payeur", wallet, ECHANGE)]}},
-            "meta": {"preBalances": [10**9, 10**12, 5], "postBalances": [10**9 - 5000, 10**12 - bouge, 5 + bouge]}}
+            {"pubkey": k, "signer": k != ECHANGE and signe} for k in ("payeur", wallet, *[ECHANGE] * (not dollars))]}},
+            "meta": {"preBalances": [10**9, 10**12, 5], "postBalances": [10**9 - 5000, 10**12 - bouge, 5 + bouge],
+                     **{cle: [{"owner": w, "mint": USDC, "uiTokenAmount": {"amount": str(round(n * 10**6))}}
+                              for w, n in ((wallet, 900 - part), (ECHANGE, part))]
+                        for cle, part in (("preTokenBalances", 0), ("postTokenBalances", dollars))}}}
 
     def rpc(self, methode, sujet, options, *_, delai=10, patience=()):
         assert delai == c.ARCHIVES                      # il fouille de vieux trades : c'est parfois très long
@@ -141,13 +145,15 @@ class Chaine:
             return {"signatures": [f"borne {sujet}"]}
         if methode == "getTokenAccountsByOwner":
             assert options == {"mint": USDC}
-            return {"value": [{"pubkey": "argent " + sujet}] if self.monnaie == USDC or self.virements else []}
+            oui = self.envois_dollars if sujet == ECHANGE else self.monnaie == USDC or self.virements
+            return {"value": [{"pubkey": "argent " + sujet}] if oui else []}
         assert methode == "getSignaturesForAddress"
         if sujet == h.PAYEUR:
             return self.fomo
-        if sujet == ECHANGE:
-            lus = [s["signature"] for s in self.envois].index(options["until"]) + 1 if "until" in options else 0
-            return self.envois[lus:][::-1]
+        if sujet in (ECHANGE, "argent " + ECHANGE):
+            envois = self.envois if sujet == ECHANGE else self.envois_dollars
+            lus = [s["signature"] for s in envois].index(options["until"]) + 1 if "until" in options else 0
+            return envois[lus:][::-1]
         if sujet[7:] in self.voisins:                   # le plus récent d'abord, comme Solana
             avant, apres = self.voisins[sujet[7:]]
             if "until" not in options:
@@ -686,6 +692,13 @@ def test_change_de_wallet(chaine, x, capsys):
     assert cherche(coins=12) == f"{c.court(BON)}, suite de Lui"   # tout neuf : ses quelques coins ne disent rien
     assert cherche(envoi=2) is None                     # plus aucun achat depuis son envoi : lui aussi a servi
     assert cherche(connus=[BON]) is None                # on le suit déjà
+    muets[0] = fiche, heure, {lui}
+    for dollars, signe, trouve in (100, True, True), (5, True, False), (100, False, False):  # il passe par fomo
+        x.e["echanges"].clear()
+        chaine.envois, chaine.envois_dollars = [], []
+        chaine.envoi(BON, 0, 20, dollars, signe)        # sans sa signature, c'est un marché qui paie, pas quelqu'un
+        assert bool(x.suite()) is trouve, dollars
+    chaine.envois_dollars = []
     chaine.fois = [2.0] * 34 + [.5] * 6                 # une mauvaise semaine : un inconnu serait écarté, pas lui
     assert not x.etudier(BON)[0] and cherche() == f"{c.court(BON)}, suite de Lui"
 
