@@ -518,8 +518,10 @@ class Chercheur:
         hausses = [h for h, _ in ecarts if h <= c.HAUSSE_MAX]  # au-delà, le bot n'achète pas
         if len(hausses) < len(ecarts) / 2:
             return False, "le prix monte trop vite après lui", 0
-        gains = self.gains(positions, hausse=max(0.0, statistics.mean(hausses)),
-                           baisse=max(0.0, statistics.mean(b for _, b in ecarts)))
+        moyens = {"hausse": max(0.0, statistics.mean(hausses)), "baisse": max(0.0, statistics.mean(b for _, b in ecarts))}
+        gains = self.gains(positions, **moyens)
+        if chances(gains) >= c.CHANCE_ESSAI:  # il a l'air bon : cette fois, coin par coin
+            gains = self.gains_reels(positions, **moyens)
         return chances(gains) >= c.CHANCE_ESSAI, texte(gains), chances(gains)
 
     # ------------------------------------------------------------ à quel prix serait-on arrivé ?
@@ -545,6 +547,19 @@ class Chercheur:
             if vente is not None:
                 ecarts.append((achat, -vente))
         return ecarts
+
+    def gains_reels(self, positions, hausse, baisse):
+        """Le gain de chaque copie à son vrai prix, ou à l'écart moyen s'il est introuvable, sans les coins que le bot
+        aurait refusés : ce sont souvent les meilleurs, ceux qui s'envolent. Un trader passait ainsi de +16 % à +4 %."""
+        gains = []
+        for p in positions:
+            achat = self.ecart(p["mint"], p["achat"]) if p["achat"]["prix"] else None
+            if achat is not None and achat > c.HAUSSE_MAX:
+                continue
+            vente = self.ecart(p["mint"], p["vente"]) if p["ventes"] and p["vente"]["prix"] else None
+            gains += self.gains([p], hausse=hausse if achat is None else max(0.0, achat),
+                                baisse=baisse if vente is None else max(0.0, -vente))
+        return gains
 
     def ecart(self, mint, repere):
         """De combien le prix diffère du sien au moment où notre copie serait arrivée. Il le fait bouger lui-même :

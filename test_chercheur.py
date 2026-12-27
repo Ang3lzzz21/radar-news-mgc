@@ -187,17 +187,28 @@ def x(chaine, tmp_path):
 def test_etudier(chaine, x):
     bon, texte, chance = x.etudier(BON)
     assert (bon, texte) == (True, "+88% par copie, à 0% près (40 coins)") and chance > .99
-    assert len(chaine.lus) == 80 and chaine.demandes.count("getBlock") == 2 * 2 * h.ESSAIS_PRIX  # un bloc sur deux est sauté
+    assert len(chaine.lus) == 80 and chaine.demandes.count("getBlock") == 2 * 2 * 40  # un bloc sur deux est sauté
     chaine.apres, chaine.sortie = [1.1], .8               # vrais prix : 10 % plus cher, puis 20 % moins cher
     assert x.etudier(BON)[:2] == (True, "+37% par copie, à 0% près (40 coins)")
     chaine.sortie = .3                                  # le coin s'effondre après sa vente
     assert x.etudier(BON)[:2] == (False, "-49% par copie, à 0% près (40 coins)")
     chaine.apres, chaine.sortie = [1.0] * 28 + [1.5] * 12, 1.0  # d'autres bots le copient, depuis peu
     assert x.etudier(BON)[:2] == (False, "le prix monte trop vite après lui")
-    chaine.apres = [1.5] * 28 + [1.0] * 12              # plus personne ne le copie
-    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+    chaine.apres = [1.5] * 28 + [1.0] * 12              # plus personne ne le copie : seuls comptent les coins d'après
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (12 coins)")
     chaine.apres, chaine.createur = [1.0], BON
     assert x.etudier(BON)[:2] == (False, "il crée lui-même une partie de ses coins")
+
+
+def test_coins_envoles(chaine, x):
+    """Ses meilleurs coins s'envolent dès son achat : le bot les refuse, donc ils ne comptent pas."""
+    chaine.fois, chaine.apres = [1.0, 1.0, 1.0, 4.0], [1.0, 1.0, 1.0, 1.5]
+    assert x.etudier(BON)[:2] == (False, "-6% par copie, à 0% près (30 coins)")
+    chaine.apres = [1.0]
+    assert x.etudier(BON)[1].startswith("+46% par copie")
+    chaine.fois = [2.0]
+    x.ecart = lambda mint, _: None if mint < "T010" else .1  # prix introuvable pour dix coins : ils comptent comme les autres
+    assert x.etudier(BON)[:2] == (True, "+71% par copie, à 0% près (40 coins)")
 
 
 def test_trop_suivi(chaine, x):
@@ -310,7 +321,7 @@ def test_ventes_ailleurs(chaine, x):
     chaine.bruit = 24                                   # ces ventes sont perdues au milieu des publicités
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
     assert len(chaine.lus) == 80 + h.SONDAGE[1]
-    assert chaine.demandes.count("getSignaturesForAddress") == 2 + 10 + 2 * h.ESSAIS_PRIX
+    assert chaine.demandes.count("getSignaturesForAddress") == 2 + 10 + 2 * 40
     chaine.fois, chaine.actuel = [.5], 9.0              # il revend à perte des coins qui ont remonté sans lui
     assert x.etudier(BON)[:2] == (False, "-55% par copie, à 0% près (5 coins)")
     chaine.ailleurs, chaine.delai = 1, 2                # il revend tout ailleurs, avant que notre copie n'arrive
