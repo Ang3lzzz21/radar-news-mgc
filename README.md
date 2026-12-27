@@ -131,7 +131,7 @@ Choisissez l'une ou l'autre : avec les deux, vous recevrez chaque message en dou
 
 ### Qui il suit
 
-Plus de 28 000 wallets ont été passés au crible, et les trades de 21 000 d'entre eux relus, au moins en partie. **Aucun n'a encore fait ses preuves.** Le copieur suit les plus prometteurs, dix au plus, tous en argent fictif pour commencer. Les places libres vont à ceux qu'il trouve lui-même. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre (un peu plus que les frais mesurés) et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
+Plus de 34 000 wallets ont été passés au crible, et les trades de 25 000 d'entre eux relus, au moins en partie. **Aucun n'a encore fait ses preuves.** Le copieur suit les plus prometteurs, dix au plus, tous en argent fictif pour commencer. Les places libres vont à ceux qu'il trouve lui-même. Voici ce que leur copie aurait rapporté avec les règles du bot, 3 % de frais par ordre (un peu plus que les frais mesurés) et le vrai prix relevé sur la blockchain cinq secondes après chacun de leurs trades. Chaque gain y est limité à +200 %, puisque le bot vend à trois fois la mise :
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes | Chances d'être vraiment bon |
 |---|---|---|---|---|
