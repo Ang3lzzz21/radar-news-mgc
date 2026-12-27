@@ -41,9 +41,11 @@ RECENT_J = 2             # un coin acheté depuis moins longtemps ne dit encore 
 SONDAGE = 20, 10, 2      # transactions sans dollars essayées, 10 s'il n'y a aucun trade : à 2, il ne paie pas qu'en dollars
 AILLEURS_MAX = 20        # trades relus, au plus, pour savoir ce qu'est devenu un coin qu'il a l'air de garder
 RECENTES_MAX = 30        # au-delà, les transactions trop récentes pour compter sont lues en dernier
-# Après tant de coins, on continue s'il garde au moins la moitié des chances d'un inconnu. Simulé sur 24 000 traders :
-# c'est le réglage qui trouve le plus de bons pour un même nombre de lectures.
-ETAPES, DOUTE = (10, 20, 40, 80, 120, 160), 0.5
+# Dès deux coins, on ne continue que s'il garde assez de chances par rapport à un inconnu : un vingtième après deux
+# coins, un quart après dix, la moitié à partir de vingt. Rejoué sur 6 500 traders déjà lus : 38 % de lectures en moins
+# qu'en jugeant à 10, 20 et 40 coins, et 23 des 24 meilleurs gardés.
+JUGER, DOUTE = 2, 0.5
+JUGER_SUITE = 10, 0.1    # celui qui continue un bon trader mérite plus de patience
 COINS_MIN = 15
 ESSAIS_PRIX = 12         # coins dont on relève le vrai prix
 SUIVI = 20, 5, 4         # après 20 coins, on relève 5 vrais prix : si 4 se sont envolés, d'autres bots le copient déjà
@@ -309,10 +311,10 @@ class Chercheur:
             for wallet in sorted((w for w in coins if coins[w] >= SUITE_COINS), reverse=True,
                                  key=lambda w: (coins[w], echange["envois"][w])):
                 # Il hérite de la confiance gagnée par les autres, sauf si ses propres copies disent le contraire.
-                _, resultat, _ = self.etudier(wallet)
+                _, resultat, _ = self.etudier(wallet, *JUGER_SUITE)
                 sien = c.lire_resultat(resultat)
                 print(f"{c.court(wallet)}, autre wallet de {fiche['nom']} : {resultat}", flush=True)
-                if resultat.startswith("trop peu") or sien[0] and c.chances(*sien) >= DOUTE * c.BONS:
+                if resultat.startswith("trop peu") or sien[0] and c.chances(*sien) >= JUGER_SUITE[1] * c.BONS:
                     return {**{cle: fiche[cle] for cle in ("resultat", "souple", "echange") if cle in fiche},
                             "wallet": wallet, "depuis": time.time(),
                             "nom": f"{c.court(wallet)}, suite de {fiche['nom'].split(', suite de ')[-1]}"}
@@ -431,9 +433,10 @@ class Chercheur:
                     break
         return dollars
 
-    def etudier(self, wallet):
+    def etudier(self, wallet, juger=JUGER, doute=DOUTE):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, chances qu'il soit vraiment bon : zéro
-        s'il n'y a pas de quoi le revoir)."""
+        s'il n'y a pas de quoi le revoir). On peut l'écarter à partir de `juger` coins, si ses chances passent sous
+        la part `doute` de celles d'un inconnu."""
         for memoire in self.fiches, self.releves, self.verifies:
             memoire.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
         toutes = self.mouvements(wallet)
@@ -450,25 +453,24 @@ class Chercheur:
         if len(recentes) > RECENTES_MAX:
             signatures = signatures[len(recentes):] + recentes
 
-        trades, etapes, suivi, liste = [], list(ETAPES), False, {s["signature"] for s in toutes}
+        trades, suivi, liste = [], False, {s["signature"] for s in toutes}
         for n, s in enumerate(signatures, 1):
             tx = self.transaction(s["signature"])
             if tx and (t := self.trade(tx, wallet)):
                 trades.append(t)
             if n == 60 and len(trades) < 8:
                 return False, "la plupart de ses transactions ne sont pas des trades de coins", 0
-            if n % 10 or not etapes:
+            if n % 10:
                 continue
             positions = self.copiables(trades)
             if n >= 150 and len(positions) / n * len(signatures) < 0.7 * COINS_MIN:
                 return False, "il trade toujours les mêmes coins, ou les revend trop vite", 0
-            if len(positions) >= etapes[0]:
-                while etapes and etapes[0] <= len(positions):
-                    etapes.pop(0)
+            if len(positions) >= juger:
+                juger = len(positions) + max(1, len(positions) // 10)
                 self.ventes_ailleurs(wallet, trades, liste)
                 positions = self.copiables(trades)
                 gains = self.gains(positions)
-                if chances(gains) < DOUTE * c.BONS:
+                if chances(gains) < min(doute, len(gains) / 40) * c.BONS:
                     return False, texte(gains), 0
             if not suivi and len(positions) >= SUIVI[0]:
                 suivi = True
