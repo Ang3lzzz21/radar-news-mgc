@@ -116,7 +116,7 @@ PAUSES_AVIS = 1, 3, 5, 10  # secondes entre deux essais, si une panne empêche d
 PAUSES_RECHERCHE = 0.5, 1, 1.5, 3, 5, 5, 5, 10, 10, 10  # secondes entre deux recherches du trade d'un compte qui bouge
 ATTENTE_BLOCS = 1.5      # secondes sans rien trouver avant de lire les blocs eux-mêmes
 BLOCS_MAX = 6            # Solana n'en donne pas plus en dix secondes. D'habitude, il y en a trois à lire
-PAUSES_BLOC = 0.5, 1, 2  # secondes entre deux essais, si le serveur qui répond n'a pas encore ce bloc
+PAUSES_BLOC = 0.5, 1, 2, 4, 5  # secondes entre deux essais, si le serveur qui répond n'a pas encore ce bloc, ou le refuse
 REFUS_S = 10             # secondes à attendre quand Solana refuse une de ces questions, dont il accepte peu :
 RARES = "getSignaturesForAddress", "getBlock"  # dix listes et six blocs en dix secondes
 RELECTURE_S = 30         # secondes entre deux relectures complètes des trades d'un wallet, jusqu'à cinq wallets
@@ -994,14 +994,13 @@ class Copieur:
                 pass
             vues = 0
             for n in range(bloc + 1, fin + 1):  # tous : après un dépôt, il y a peut-être l'achat
+                signatures = []
                 for pause in (*PAUSES_BLOC, 0):
                     try:
                         signatures = await asyncio.to_thread(trades_du_bloc, n, compte)
                         break
-                    except ErreurApi:  # ce serveur-là ne l'a pas encore
+                    except ErreurApi:
                         await asyncio.sleep(pause)
-                else:
-                    return
                 for s in signatures:
                     self.lancer(self.prevenu(wallet, s))
                 vues += len(signatures)

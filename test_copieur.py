@@ -990,11 +990,11 @@ def test_listes_refusees(bot, monkeypatch):
     monkeypatch.setattr(bot, "rattraper", lambda w: asyncio.sleep(0))
     infos, pannes = c.infos_token, [c.ErreurApi("code 429")]
     monkeypatch.setattr(c, "infos_token", lambda m: infos(m) if not pannes else (_ for _ in ()).throw(pannes.pop()))
-    chaine.quota, chaine.sans_bloc, bot.priorite = 0, 2, 0
+    chaine.quota, chaine.sans_bloc, bot.priorite = 0, 3, 0  # personne n'arrive à lire le bloc 2 : on passe au suivant
     chaine.ajouter("RATE", tx(err="refusé"), age=0)
     chaine.ajouter("A", tx(**ACHAT), age=0)
     veiller(bot, lambda: F in bot.p.positions, 1)
-    assert chaine.blocs == [2, 2, 2, 3] and not pannes      # deux serveurs n'avaient pas encore le bloc 2
+    assert chaine.blocs == [2, 2, 2, 3] and not pannes
     assert time.time() + 10 < bot.priorite                  # la recherche de traders attend
 
     # La veille n'avait plus de réponse depuis longtemps : il y aurait trop de blocs à lire.
