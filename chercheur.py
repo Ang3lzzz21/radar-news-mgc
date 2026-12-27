@@ -26,6 +26,8 @@ import copieur as c
 PAYEUR = "AgmLJBMDCqWynYnQiPCuj9ewsNNsBJXyzoUhD9LJzN51"  # paie les frais de réseau des trades faits dans fomo
 CANDIDATS = Path(__file__).resolve().parent / "listes" / "candidats.txt"
 SOUPLE = "souple"        # mot ajouté, dans cette liste, à ceux qui jouent des coins détenus par quelques wallets
+GAGNANT = "gagnant"      # et à ceux qu'on a remarqués parce qu'ils avaient acheté tôt un coin qui a beaucoup monté
+GAGNANTS = CANDIDATS.with_name("gagnants.txt")  # ces coins-là : leurs 8 premiers caractères
 DEJA_LUS = CANDIDATS.with_name("deja_lus.txt")  # la date des études, puis les 8 premiers caractères de chaque wallet
 PAUSE = 1.5              # secondes entre deux lectures : un peu plus de la moitié du débit accepté, le reste est au bot
 DEBORDE = 10, 20, 40     # secondes d'attente quand Solana en demande : insister gênerait la copie, qui se sert aussi de lui
@@ -157,6 +159,7 @@ class Chercheur:
         self.fiches = {}    # {mint: (nombre d'unités qui existent, dates du coin)}
         self.releves = {}   # {signature: de combien le prix a bougé après ce trade}
         self.verifies = set()  # coins qu'il a l'air de garder, et dont on a cherché la vente ailleurs
+        self.gagnants = set()  # coins qui ont pu le faire remarquer
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -210,11 +213,17 @@ class Chercheur:
     def candidats(self):
         """[(wallet, pseudo)] de la liste de départ. Une date en plus : il est inutile de l'étudier avant."""
         return [(wallet, mots[0] if mots else wallet) for wallet, *mots in self.liste()
-                if [m for m in mots[1:] if m != SOUPLE] <= [c.jour()]]
+                if [m for m in mots[1:] if m not in (SOUPLE, GAGNANT)] <= [c.jour()]]
 
     def liste(self):
         lignes = CANDIDATS.read_text(encoding="utf-8").splitlines() if CANDIDATS.exists() else []
         return [l.split() for l in lignes if l.strip() and not l.startswith("#")]
+
+    def remarque(self, wallet):
+        """Les coins gagnants grâce auxquels on a remarqué ce wallet, s'il y en a."""
+        if not any(l[0] == wallet and GAGNANT in l for l in self.liste()):
+            return set()
+        return set(GAGNANTS.read_text(encoding="utf-8").split())
 
     def suivant(self):
         """(wallet, nom) du prochain trader à étudier. None si le tirage n'a rien donné."""
@@ -382,7 +391,8 @@ class Chercheur:
 
     def copiables(self, trades):
         """Ses coins, du plus ancien au plus récent, sans ceux que le bot n'aurait pas copiés : déjà trop gros à son
-        achat, encore trop petits, montés trop vite, ou revendus avant que notre copie n'arrive."""
+        achat, encore trop petits, montés trop vite, ou revendus avant que notre copie n'arrive. Et sans le coin gagnant
+        qui l'a fait remarquer : parmi des milliers d'acheteurs, il ne prouve rien, et gonflerait ses chances."""
         limite = time.time() - RECENT_J * 86400
         positions = sorted((p for p in c.lire_positions(trades) if p["mise"] >= 5 and p["debut"] < limite
                             and (not p["ventes"] or p["ventes"][0][0] - p["debut"] > self.attente)),
@@ -393,8 +403,9 @@ class Chercheur:
             self.fiches.update((t["id"], ((t.get("circSupply") or 0) * 10 ** t["decimals"],
                                           {k: t.get(k) for k in ("createdAt", "firstPool", "graduatedAt")}))
                                for t in fiches)
+        gagnant = next((p["mint"] for p in positions if p["mint"][:8] in self.gagnants), None)
         return [p for p in positions for offre, dates in [self.fiches[p["mint"]]]
-                if p["prix"] * offre <= c.CAP_MAX and not c.trop_vite(dates, p["debut"])
+                if p["mint"] != gagnant and p["prix"] * offre <= c.CAP_MAX and not c.trop_vite(dates, p["debut"])
                 and not trop_petit(p["achat"])]
 
     def ventes_ailleurs(self, wallet, trades, liste):
@@ -442,6 +453,7 @@ class Chercheur:
         la part `doute` de celles d'un inconnu."""
         for memoire in self.fiches, self.releves, self.verifies:
             memoire.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
+        self.gagnants = self.remarque(wallet)
         toutes = self.mouvements(wallet)
         signatures = [s for s in toutes if not s["err"]]
         if len(signatures) < SIGNATURES_MIN:

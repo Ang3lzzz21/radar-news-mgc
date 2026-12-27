@@ -36,6 +36,7 @@ class Chaine:
         monkeypatch.setattr(c, "coter", lambda *a: 100 * 10**6)  # 1 SOL = 100 $
         monkeypatch.setattr(h, "CANDIDATS", tmp_path / "candidats.txt")
         monkeypatch.setattr(h, "DEJA_LUS", tmp_path / "deja_lus.txt")
+        monkeypatch.setattr(h, "GAGNANTS", tmp_path / "gagnants.txt")
         self.avance, heure = 0, time.time
         monkeypatch.setattr(h.time, "sleep", self.dormir)
         monkeypatch.setattr(h.time, "time", lambda: heure() + self.avance)
@@ -259,6 +260,22 @@ def test_jamais_assez(chaine, x):
     chaine.offre = [200_000] * 49 + [20_000]
     chaine.lus.clear()
     assert x.etudier(BON)[1].startswith("il trade toujours les mêmes coins") and len(chaine.lus) == 170
+
+
+def test_coin_gagnant(chaine, x):
+    """On l'a remarqué grâce à un coin qui a beaucoup monté : ce coin-là ne compte pas, les suivants si."""
+    chaine.fois = [.9] * 10 + [90.0] + [.9] * 29
+    assert x.etudier(BON)[1] == "-19% par copie, à 0% près (10 coins)"  # ses dix derniers coins suffisent
+    chaine.coins, chaine.fois = 24, [.9, .9, 90.0] * 8
+    avec = x.etudier(BON)
+    h.GAGNANTS.write_text("T002yyyy T005yyyy T999yyyy\n")
+    h.CANDIDATS.write_text(f"{NUL} titi gagnant\n{BON} toto\n")
+    assert x.etudier(BON) == avec and avec[1].endswith("(24 coins)") and not x.gagnants
+    h.CANDIDATS.write_text(f"{BON} toto gagnant\n")
+    sans = x.etudier(BON)
+    assert sans[1].endswith("(23 coins)") and x.gagnants and x.candidats() == [(BON, "toto")]
+    ecart = [int(texte.split("%")[0]) for _, texte, _ in (avec, sans)]
+    assert ecart == [56, 50]                            # un seul coin gagnant en moins : (24 x 56 - 200) / 23
 
 
 def test_trader_lent(chaine, x):
