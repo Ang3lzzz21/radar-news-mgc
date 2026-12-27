@@ -164,13 +164,19 @@ class Chaine:
         if sujet.startswith("argent "):                 # son compte en dollars : ses trades, sans le bruit
             if self.monnaie != USDC:
                 return [{"signature": f"virement {i}", "err": None, "blockTime": time.time()} for i in range(self.virements)]
-            return [s for s in self.trader(sujet[7:])[::-1]
-                    if not s["signature"].startswith(("bruit", "ailleurs"))][:options["limit"]]
+            return self.page([s for s in self.trader(sujet[7:]) if not s["signature"].startswith(("bruit", "ailleurs"))],
+                             options)
         if sujet.startswith("jetons "):                 # le compte où il range un coin : tous ses trades sur ce coin
             _, mint, wallet = sujet.split()
             return [{"signature": s, "err": None, "blockTime": t["blockTime"]} for s, t in list(self.txs.items())[::-1]
                     if s.split()[-1] == str(int(mint[1:4])) and s.split()[-3] == wallet[0]]
-        return self.trader(sujet)[::-1][:options["limit"]]
+        return self.page(self.trader(sujet), options)
+
+    @staticmethod
+    def page(liste, options):
+        """Les plus récentes d'abord, comme Solana. `before` : la suite, de plus en plus ancienne."""
+        avant = [s["signature"] for s in liste].index(options["before"]) if "before" in options else len(liste)
+        return liste[:avant][::-1][:options["limit"]]
 
 
 @pytest.fixture
@@ -197,6 +203,24 @@ def test_etudier(chaine, x):
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (12 coins)")
     chaine.apres, chaine.createur = [1.0], BON
     assert x.etudier(BON)[:2] == (False, "il crée lui-même une partie de ses coins")
+
+
+def test_passe_plus_ancien(chaine, x, monkeypatch):
+    """Bon depuis peu, il ne l'était pas avant : ses bons résultats récents étaient de la chance."""
+    monkeypatch.setattr(h, "PAGE", 60)                  # trente coins par page
+    chaine.coins, chaine.fois = 100, [.2] * 70 + [2.0] * 30
+    bon, texte, chance = x.etudier(BON)                 # une page de plus suffit à le voir : la suivante n'est pas lue
+    assert (bon, texte) == (False, "+4% par copie, à 18% près (60 coins)") and chance < c.CHANCE_ESSAI
+    assert len(chaine.lus) == 120 and chaine.demandes.count("getBlock") == 2 * 2 * 30  # vrais prix : les récents seulement
+    chaine.fois = [2.0]                                 # il l'a toujours été : deux pages de plus, pas davantage
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (90 coins)")
+    chaine.ailleurs, chaine.actuel = 7, 0.0             # un coin sur sept, revendu dans une autre application
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (97 coins)")
+    chaine.ailleurs = 0
+    chaine.coins = 45                                   # tout son passé tient en une page et demie
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (45 coins)")
+    chaine.monnaie, chaine.lus = WSOL, []               # payer en SOL : la suite est lue sur son wallet, pas ailleurs
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (45 coins)") and x.compte == BON
 
 
 def test_coins_envoles(chaine, x):

@@ -8,7 +8,8 @@ ils sont tous publics, inscrits sur la blockchain Solana.
    trop tôt.
 2. Relit ses trades, du plus récent au plus ancien : aurait-on gagné à le copier ? La plupart sont
    écartés après quelques coins, dès que leurs chances de réussir deviennent trop faibles.
-3. Pour les meilleurs, relève le vrai prix des coins au moment où notre copie serait arrivée.
+3. Pour les meilleurs, relève le vrai prix des coins au moment où notre copie serait arrivée, puis relit
+   leur passé plus ancien : leurs bons résultats récents ne sont parfois que de la chance.
 
 Et quand un trader suivi s'arrête, il cherche si la même personne continue avec un autre wallet.
 
@@ -37,6 +38,8 @@ TIRAGE = 25              # trades lus à chaque tirage
 FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à la main en ont davantage
 MISE_MIN = 100           # dollars dans ce trade : sur 91 traders relus, les 11 bons misaient tous plus de 87 $ en moyenne
 SIGNATURES_MIN = 40
+PAGE = 1000              # transactions données par Solana d'un seul coup
+PAGES_AVANT = 2          # pages plus anciennes relues avant de retenir un trader
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
 PAR_JOUR = 20, 10, 10    # au-delà de 20 transactions par jour, on en lit 10 : s'il fait vraiment plus de 10 trades par jour,
 #                          on l'écarte. Sur 7 900 traders lus, les bons en font presque tous moins de 6
@@ -423,14 +426,15 @@ class Chercheur:
         """Ses 1 000 dernières transactions, de la plus récente à la plus ancienne. Dans fomo on paie en dollars : le
         compte en dollars d'un trader ne montre que ses trades, alors que son wallet est plein de publicités et de
         cadeaux. Un trader lent, qu'on ne reconnaît que sur des mois, passait ainsi inaperçu. D'autres paient en SOL."""
-        toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
+        self.compte = wallet
+        toutes = self.lire("getSignaturesForAddress", wallet, {"limit": PAGE})
         reussies = [s for s in toutes if not s["err"]]
         if len(reussies) < SIGNATURES_MIN or time.time() - reussies[0]["blockTime"] > INACTIF_J * 86400:
             return toutes  # trop peu de trades, ou il a arrêté : le reste ne changerait rien
         comptes = self.lire("getTokenAccountsByOwner", wallet, {"mint": c.USDC},
                             {"encoding": "jsonParsed", "commitment": "confirmed"})["value"]
-        dollars = max((self.lire("getSignaturesForAddress", a["pubkey"], {"limit": 1000}) for a in comptes),
-                      key=len, default=[])
+        compte, dollars = max(((a["pubkey"], self.lire("getSignaturesForAddress", a["pubkey"], {"limit": PAGE}))
+                               for a in comptes), key=lambda cl: len(cl[1]), default=("", []))
         if len(dollars) < SIGNATURES_MIN:
             return toutes
         vues = {s["signature"] for s in dollars}
@@ -444,6 +448,7 @@ class Chercheur:
                     return toutes
                 if n >= SONDAGE[1] and not trades:
                     break
+        self.compte = compte
         return dollars
 
     def trop_rapide(self, wallet, signatures, jours):
@@ -470,7 +475,7 @@ class Chercheur:
         if time.time() - signatures[0]["blockTime"] > INACTIF_J * 86400:
             return False, "il ne trade plus", 0
         jours = (signatures[0]["blockTime"] - signatures[-1]["blockTime"]) / 86400
-        if len(toutes) == 1000 and jours < JOURS_MIN or self.trop_rapide(wallet, signatures, jours):
+        if len(toutes) == PAGE and jours < JOURS_MIN or self.trop_rapide(wallet, signatures, jours):
             return False, "trop rapide pour être copié", 0
 
         limite = time.time() - RECENT_J * 86400
@@ -532,7 +537,28 @@ class Chercheur:
         gains = self.gains(positions, **moyens)
         if chances(gains) >= c.CHANCE_ESSAI:  # il a l'air bon : cette fois, coin par coin
             gains = self.gains_reels(positions, **moyens)
+        if chances(gains) >= c.CHANCE_ESSAI and len(toutes) == PAGE:
+            gains = self.remonter(wallet, trades, liste, toutes[-1], moyens)
         return chances(gains) >= c.CHANCE_ESSAI, texte(gains), chances(gains)
+
+    def remonter(self, wallet, trades, liste, derniere, moyens):
+        """Était-il déjà bon avant ses 1 000 dernières transactions ? On l'a remarqué pour ses résultats récents, qui
+        doivent souvent beaucoup à la chance : l'un d'eux, à +34 % par copie sur 21 coins, n'était qu'à +3 % sur 190."""
+        debut = derniere["blockTime"]  # avant, on ne relève plus les vrais prix : l'écart moyen suffit
+        for _ in range(PAGES_AVANT):
+            page = self.lire("getSignaturesForAddress", self.compte, {"limit": PAGE, "before": derniere["signature"]})
+            for s in page:
+                tx = self.transaction(s["signature"]) if not s["err"] and s["signature"] not in liste else None
+                if tx and (t := self.trade(tx, wallet)):
+                    trades.append(t)
+            liste.update(s["signature"] for s in page)
+            self.ventes_ailleurs(wallet, trades, liste)
+            liste.update(t["repere"]["signature"] for t in trades)
+            gains = self.gains_reels(self.copiables(trades), **moyens, depuis=debut)
+            if len(page) < PAGE or chances(gains) < c.CHANCE_ESSAI:
+                break
+            derniere = page[-1]
+        return gains
 
     # ------------------------------------------------------------ à quel prix serait-on arrivé ?
 
@@ -558,15 +584,16 @@ class Chercheur:
                 ecarts.append((achat, -vente))
         return ecarts
 
-    def gains_reels(self, positions, hausse, baisse):
+    def gains_reels(self, positions, hausse, baisse, depuis=0):
         """Le gain de chaque copie à son vrai prix, ou à l'écart moyen s'il est introuvable, sans les coins que le bot
         aurait refusés : ce sont souvent les meilleurs, ceux qui s'envolent. Un trader passait ainsi de +16 % à +4 %."""
         gains = []
         for p in positions:
-            achat = self.ecart(p["mint"], p["achat"]) if p["achat"]["prix"] else None
+            recent = p["debut"] >= depuis
+            achat = self.ecart(p["mint"], p["achat"]) if recent and p["achat"]["prix"] else None
             if achat is not None and achat > c.HAUSSE_MAX:
                 continue
-            vente = self.ecart(p["mint"], p["vente"]) if p["ventes"] and p["vente"]["prix"] else None
+            vente = self.ecart(p["mint"], p["vente"]) if recent and p["ventes"] and p["vente"]["prix"] else None
             gains += self.gains([p], hausse=hausse if achat is None else max(0.0, achat),
                                 baisse=baisse if vente is None else max(0.0, -vente))
         return gains
