@@ -38,6 +38,8 @@ FORTUNE_MIN = 1000       # dollars sur son compte : les bons traders trouvés à
 MISE_MIN = 100           # dollars dans ce trade : sur 91 traders relus, les 11 bons misaient tous plus de 87 $ en moyenne
 SIGNATURES_MIN = 40
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
+PAR_JOUR = 20, 10, 10    # au-delà de 20 transactions par jour, on en lit 10 : s'il fait vraiment plus de 10 trades par jour,
+#                          on l'écarte. Sur 7 900 traders lus, les bons en font presque tous moins de 6
 INACTIF_J = 10           # jours sans trader : les plus lents achètent un ou deux coins par semaine
 RECENT_J = 2             # un coin acheté depuis moins longtemps ne dit encore rien, vendu ou non
 SONDAGE = 20, 10, 2      # transactions sans dollars essayées, 10 s'il n'y a aucun trade : à 2, il ne paie pas qu'en dollars
@@ -447,6 +449,16 @@ class Chercheur:
                     break
         return dollars
 
+    def trop_rapide(self, wallet, signatures, jours):
+        """Fait-il trop de trades par jour ? Un tiers de ceux qu'on croit rapides sont des traders calmes, noyés sous les
+        publicités : on relit quelques-unes de leurs transactions, d'un bout à l'autre de la liste."""
+        limite, essais, trades = PAR_JOUR
+        par_jour = len(signatures) / max(JOURS_MIN, jours)
+        if par_jour <= limite:
+            return False
+        lues = [self.transaction(s["signature"]) for s in signatures[::len(signatures) // essais + 1]]
+        return par_jour * sum(bool(tx and self.trade(tx, wallet)) for tx in lues) / len(lues) > trades
+
     def etudier(self, wallet, juger=JUGER, doute=DOUTE):
         """Aurait-on gagné à le copier ? Renvoie (vrai ou faux, explication, chances qu'il soit vraiment bon : zéro
         s'il n'y a pas de quoi le revoir). On peut l'écarter à partir de `juger` coins, si ses chances passent sous
@@ -460,7 +472,8 @@ class Chercheur:
             return False, f"trop peu de trades ({len(signatures)})", 0
         if time.time() - signatures[0]["blockTime"] > INACTIF_J * 86400:
             return False, "il ne trade plus", 0
-        if len(toutes) == 1000 and signatures[0]["blockTime"] - signatures[-1]["blockTime"] < JOURS_MIN * 86400:
+        jours = (signatures[0]["blockTime"] - signatures[-1]["blockTime"]) / 86400
+        if len(toutes) == 1000 and jours < JOURS_MIN or self.trop_rapide(wallet, signatures, jours):
             return False, "trop rapide pour être copié", 0
 
         limite = time.time() - RECENT_J * 86400

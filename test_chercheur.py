@@ -241,6 +241,20 @@ def test_ecarter_vite(chaine, x):
     assert etudier(age=11) == ("il ne trade plus", 0) and chaine.demandes == ["getSignaturesForAddress"]
     assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
     assert etudier(coins=600, pas=.01) == ("trop rapide pour être copié", 0)
+    assert etudier(coins=400, pas=.09) == ("trop rapide pour être copié", 10)                    # 22 trades par jour
+    assert etudier(fois=[.5], coins=360, pas=.11)[1] == 10                                       # 18 : on l'étudie
+    assert etudier(fois=[.5], coins=90, pas=.02)[0] == "-55% par copie, à 0% près (5 coins)"     # il vient de commencer
+
+
+def test_noye_sous_la_publicite(chaine, x):
+    """25 transactions par jour, mais 2 trades seulement : le reste est de la publicité. On l'étudie quand même."""
+    chaine.monnaie, chaine.bruit, chaine.coins, chaine.fois = WSOL, 23, 41, [.5]
+    assert x.etudier(BON)[1] == "la plupart de ses transactions ne sont pas des trades de coins"
+    chaine.bruit, chaine.pas = 7, 1 / 3                 # 27 par jour, dont 6 trades
+    assert x.etudier(BON)[1] == "-55% par copie, à 0% près (3 coins)"
+    chaine.coins, chaine.pas = 100, 1 / 8               # 72 par jour, dont 16 trades
+    chaine.lus.clear()
+    assert x.etudier(BON)[1] == "trop rapide pour être copié" and len(chaine.lus) <= 10
 
 
 def test_abandon(chaine, x):
@@ -330,13 +344,13 @@ def test_ventes_ailleurs(chaine, x):
 
 def test_trades_recents(chaine, x):
     """Beaucoup de trades ces deux derniers jours : ils ne comptent pas encore, il les lit en dernier."""
-    chaine.age, chaine.pas = 0, 1 / 24                  # un coin par heure, jusqu'à maintenant
-    chaine.coins, chaine.fois, chaine.actuel = 24 * 38, [.9], .9
+    chaine.age, chaine.pas = 0, 1 / 9                   # neuf coins par jour, jusqu'à maintenant
+    chaine.coins, chaine.fois, chaine.actuel = 9 * 38, [.9], .9
     chaine.lus.clear()
     assert x.etudier(BON)[1] == "-19% par copie, à 0% près (5 coins)" and len(chaine.lus) < 20
     chaine.fois, chaine.delai = [2.0], 2                # il revend presque tout avant que notre copie n'arrive
     chaine.lus.clear()
-    assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 290
+    assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 210
 
 
 def test_gros_coins(chaine, x):
