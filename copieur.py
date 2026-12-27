@@ -260,8 +260,8 @@ def lire_positions(trades):
         if t["sens"] == "achat":
             if not p:
                 p = ouvertes[mint] = {"mint": mint, "debut": t["heure"], "prix": prix, "ventes": [], "fin": None,
-                                      "mise": 0, "garde": 0, "achete": 0, "achat": t.get("repere"), "vente": None}
-            p["mise"] += t["dollars"]
+                                      "mise": t["dollars"], "garde": 0, "achete": 0,  # la mise : son premier achat
+                                      "achat": t.get("repere"), "vente": None}
             p["garde"] += quantite
             p["achete"] += quantite
         elif p:

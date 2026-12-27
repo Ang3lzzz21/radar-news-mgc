@@ -108,7 +108,7 @@ def test_lire_positions():
     a, b = c.lire_positions([  # dans le désordre : on lit du plus récent au plus ancien
         t(150, "achat", X, 10, 100), t(140, "vente", X, 5, 50), t(130, "vente", M, 150, 300),
         t(120, "vente", M, 50, 100), t(110, "achat", M, 100, 100), t(100, "achat", M, 100, 100)])
-    assert (a["mint"], a["debut"], a["prix"], a["fin"], a["mise"]) == (M, 100, 1.0, 130, 200)
+    assert (a["mint"], a["debut"], a["prix"], a["fin"], a["mise"]) == (M, 100, 1.0, 130, 100)  # sa mise : le premier achat, seul copié
     assert a["ventes"] == [(120, 0.25, 2.0), (130, 1.0, 2.0)] and (a["achat"]["n"], a["vente"]["n"]) == (100, 130)
     assert (b["mint"], b["fin"], b["ventes"], b["achat"]["n"]) == (X, None, [], 150)
 
