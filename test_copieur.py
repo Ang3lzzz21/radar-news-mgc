@@ -1,9 +1,12 @@
 import asyncio
+import http.server
 import io
 import json
+import threading
 import time
 import types
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -168,6 +171,7 @@ def test_service_sature_et_sans_route(monkeypatch):
             raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(corps))
         return io.BytesIO(corps)
     monkeypatch.setattr(c.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(c, "demander", lambda req, delai: urlopen(req, delai).read())
     pauses = []
     monkeypatch.setattr(c.time, "sleep", pauses.append)
     assert c.coter(WSOL, M, 1) == 7 and pauses == [0.5, 1]
@@ -181,6 +185,74 @@ def test_service_sature_et_sans_route(monkeypatch):
     with pytest.raises(c.ErreurApi, match="code 429"):  # la recherche, elle, n'est pas pressée
         c.rpc("getTransaction", "S", delai=60, patience=(10, 20))
     assert pauses == [10, 20] and not reponses
+
+
+def test_connexion_gardee(monkeypatch):
+    """Les questions à Solana passent par la même connexion. S'il l'a refermée sans le dire, on en prend une autre."""
+    portes, ensemble = [], threading.Barrier(3)
+
+    class Solana(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["method"]
+            portes.append(self.client_address[1])
+            if question == "à trois":
+                ensemble.wait(5)
+            if question == "lente":
+                time.sleep(.3)
+            texte = json.dumps({"result": question}).encode()
+            self.send_response(429 if question == "de trop" else 200)
+            if question == "la dernière":
+                self.send_header("Connection", "close")
+            self.send_header("Content-Length", str(len(texte)))
+            self.end_headers()
+            self.wfile.write(texte)
+            self.close_connection = question in ("raccroche", "la dernière", "lente")
+
+        def log_message(self, *a):
+            pass
+
+    def demander(*questions, **options):
+        """Pose ces questions en même temps, et dit par combien de connexions neuves elles sont passées."""
+        avant, n = set(portes), len(portes)
+        with ThreadPoolExecutor(3) as fils:
+            assert list(fils.map(lambda q: c.rpc(q, **options), questions)) == list(questions)
+        return len(set(portes[n:]) - avant)
+
+    serveur = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Solana)
+    threading.Thread(target=serveur.serve_forever, daemon=True).start()
+    monkeypatch.setattr(c, "RPC_URL", "http://127.0.0.1:%d/v1?cle=x" % serveur.server_port)
+    monkeypatch.setattr(c, "LIENS", c.deque())
+    assert [demander("a"), demander("b"), demander("c")] == [1, 0, 0]
+    assert demander("à trois", "à trois", "à trois") == 2 and len(c.LIENS) == 3
+    assert [demander("raccroche"), demander("raccroche"), demander("raccroche")] == [0, 0, 0]
+    time.sleep(.05)                                                 # les trois sont refermées, sans qu'on le sache
+    assert [demander("a"), len(c.LIENS), demander("b")] == [1, 1, 0]
+    assert [demander("la dernière"), len(c.LIENS), demander("a")] == [0, 0, 1]
+    with pytest.raises(c.ErreurApi, match="127.0.0.1 : code 429 ") as e:
+        c.rpc("de trop", patience=())
+    assert "cle" not in str(e.value) and demander("a") == 0
+    assert demander("à trois", "à trois", "à trois") == 2 and len(c.LIENS) == 3
+    with pytest.raises(c.ErreurApi, match="TimeoutError"):
+        c.rpc("lente", delai=.05)
+    assert not c.LIENS and demander("a") == 1                       # la réponse en retard n'ira pas à une autre question
+    c.LIENS[0].fin = 0
+    assert [demander("a"), len(c.LIENS)] == [1, 1]                  # de temps en temps, on en change
+    serveur.shutdown()
+    serveur.server_close()
+    c.LIENS.popleft().close()
+    with pytest.raises(c.ErreurApi, match="ConnectionRefusedError"):
+        c.rpc("a")
+
+
+def test_connexion_par_un_relais(monkeypatch):
+    monkeypatch.setenv("https_proxy", "http://relais:3128")
+    monkeypatch.setenv("no_proxy", "direct.fr")
+    lien = c.connecter("https://solana.fr/v1")
+    assert (lien.host, lien.port, lien._tunnel_host, lien._tunnel_port) == ("relais", 3128, "solana.fr", 443)
+    lien = c.connecter("https://direct.fr:8899/v1")
+    assert (lien.host, lien.port, lien._tunnel_host) == ("direct.fr", 8899, None)
 
 
 def test_fichier_de_reglages(tmp_path, monkeypatch):

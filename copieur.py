@@ -15,6 +15,7 @@ cle affiche la clé du wallet créé par le bot, pour en garder une copie.
 import asyncio
 import html
 import http.client
+import io
 import json
 import math
 import os
@@ -25,7 +26,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -108,6 +109,7 @@ AVANTAGE = 1.5           # pour prendre la place d'un autre, il faut avoir au mo
 ESSAI_J, ESSAI_COPIES = 30, 5  # à l'essai depuis tant de jours avec moins de copies : on ne peut pas le copier
 CONTROLE_TRADER = 180    # secondes entre deux contrôles « le trader a-t-il encore ce token ? »
 PAUSE_VEILLE = 0.5       # secondes entre deux regards sur les comptes des traders
+LIEN_S = 60              # secondes avant de changer de connexion avec Solana : un de ses serveurs peut tomber en panne
 LIGNE_S = 3600           # secondes avant de rouvrir la ligne directe, au cas où elle serait devenue sourde
 LIGNE_MIN = 60           # quand Solana est débordé, il la coupe bien avant ce temps-là : elle ne compte pas
 PAUSES_AVIS = 1, 3, 5, 10  # secondes entre deux essais, si une panne empêche de traiter le trade annoncé
@@ -156,6 +158,62 @@ class SansRoute(ErreurApi):
 
 # ---------------------------------------------------------------- réseau
 
+LIENS = deque()  # connexions avec Solana restées ouvertes, et libres en ce moment
+
+
+def connecter(url):
+    u, relais = urllib.parse.urlsplit(url), None
+    if u.scheme != "https":
+        return http.client.HTTPConnection(u.hostname, u.port)
+    if not urllib.request.proxy_bypass(u.hostname):
+        relais = urllib.request.getproxies().get("https")  # l'ordinateur sort peut-être par là
+    if not relais:
+        return http.client.HTTPSConnection(u.hostname, u.port)
+    r = urllib.parse.urlsplit(relais)
+    lien = http.client.HTTPSConnection(r.hostname, r.port)
+    lien.set_tunnel(u.hostname, u.port or 443)
+    return lien
+
+
+def demander(req, delai):
+    """Comme urlopen, mais la connexion reste ouverte pour la question suivante : c'est trois fois plus rapide, et
+    Solana n'accepte que quarante connexions nouvelles toutes les dix secondes."""
+    while True:
+        try:
+            lien = LIENS.popleft()
+        except IndexError:
+            lien = None
+        if lien and time.time() > lien.fin:
+            lien.close()
+            continue
+        neuf = not lien
+        try:
+            if neuf:
+                lien = connecter(req.full_url)
+                lien.timeout, lien.fin = delai, time.time() + LIEN_S
+            else:
+                lien.sock.settimeout(delai)
+            lien.request("POST", req.selector, req.data, dict(req.header_items()))
+            r = lien.getresponse()
+            texte = r.read()
+        except (OSError, http.client.HTTPException) as e:
+            lien.close()
+            if isinstance(e, TimeoutError):  # ce serveur est peut-être en panne, et les autres connexions y mènent
+                while LIENS:
+                    LIENS.popleft().close()
+                raise
+            if neuf:
+                raise
+            continue  # Solana l'avait refermée entre-temps : on en prend une autre
+        if r.will_close:
+            lien.close()
+        else:
+            LIENS.append(lien)
+        if r.status != 200:
+            raise urllib.error.HTTPError(req.full_url, r.status, r.reason, r.headers, io.BytesIO(texte))
+        return texte
+
+
 def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2)):
     """`patience` : secondes avant chaque nouvel essai, si le service répond qu'on lui en demande trop."""
     # Les messages d'erreur ne citent que l'hôte : l'URL peut contenir une clé.
@@ -167,6 +225,8 @@ def http_json(url, entetes=None, corps=None, delai=10, patience=(0.5, 1, 2)):
                  "User-Agent": "copieur/1.0", **(entetes or {})})
     for attente in (*patience, 0):
         try:
+            if url == RPC_URL:
+                return json.loads(demander(req, delai))
             with urllib.request.urlopen(req, timeout=delai) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
@@ -1473,13 +1533,10 @@ class Copieur:
                     relus[w], relectures[w] = time.time(), self.lancer(self.rattraper(w))
             # Tant que la ligne directe marche, on voit quand même les trades.
             silence = time.time() - max(depuis, self.en_ligne) if depuis else 0
-            if silence > SILENCE_MAX and not prevenu:
-                prevenu = True
-                self.lancer(self.dire("⚠️ Solana ne répond plus : je ne vois plus les trades. "
-                                      "Je continue d'essayer."))
-            elif prevenu and silence < 5:
-                prevenu = False
-                self.lancer(self.dire("✅ Solana répond de nouveau."))
+            if prevenu != (silence > SILENCE_MAX):
+                prevenu = not prevenu
+                self.lancer(self.dire("⚠️ Solana ne répond plus : je ne vois plus les trades. Je continue d'essayer."
+                                      if prevenu else "✅ Solana répond de nouveau."))
             await asyncio.sleep(PAUSE_VEILLE)
 
     async def boucle_avis(self):
