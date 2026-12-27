@@ -226,7 +226,7 @@ def test_ecarter_vite(chaine, x):
     assert etudier(fois=[.6, 1.6])[0].startswith("-1% par copie")                                # trop peu
     assert etudier(fois=[1.1])[0].startswith("-1%")                                              # mangé par les frais
     assert etudier(coins=15) == ("trop peu de trades (30)", 0)
-    assert etudier(age=11) == ("il ne trade plus", 0)
+    assert etudier(age=11) == ("il ne trade plus", 0) and chaine.demandes == ["getSignaturesForAddress"]
     assert etudier(delai=4)[0] == "trop peu de coins gardés assez longtemps (0)"                 # revendu avant nous
     assert etudier(coins=600, pas=.01) == ("trop rapide pour être copié", 0)
 
@@ -244,6 +244,8 @@ def test_abandon(chaine, x):
     assert coins_lus(.6, 1.6) == 170 and not x.etudier(BON)[0]  # il ne gagne rien, mais il fallait le vérifier
     assert coins_lus(.6, 1.8) == 170 and x.etudier(BON)[0]
     assert coins_lus(*[2.0] * 166, *[.5] * 4) == 170 and x.etudier(BON)[0]  # quatre pertes de suite arrivent aux meilleurs
+    chaine.pas = 1 / 6                                  # six coins par jour : c'est rarement un bon, il est écarté plus tôt
+    assert coins_lus(1.05) == 5 and coins_lus(2.0) == 170 and x.etudier(BON)[0]
 
 
 def test_trader_lent(chaine, x):
@@ -288,7 +290,7 @@ def test_trades_recents(chaine, x):
     chaine.age, chaine.pas = 0, 1 / 24                  # un coin par heure, jusqu'à maintenant
     chaine.coins, chaine.fois, chaine.actuel = 24 * 38, [.9], .9
     chaine.lus.clear()
-    assert x.etudier(BON)[1] == "-19% par copie, à 0% près (10 coins)" and len(chaine.lus) < 30
+    assert x.etudier(BON)[1] == "-19% par copie, à 0% près (5 coins)" and len(chaine.lus) < 20
     chaine.fois, chaine.delai = [2.0], 2                # il revend presque tout avant que notre copie n'arrive
     chaine.lus.clear()
     assert x.etudier(BON)[1] == "il trade toujours les mêmes coins, ou les revend trop vite" and len(chaine.lus) == 150

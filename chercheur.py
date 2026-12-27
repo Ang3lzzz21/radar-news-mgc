@@ -414,6 +414,9 @@ class Chercheur:
         compte en dollars d'un trader ne montre que ses trades, alors que son wallet est plein de publicités et de
         cadeaux. Un trader lent, qu'on ne reconnaît que sur des mois, passait ainsi inaperçu. D'autres paient en SOL."""
         toutes = self.lire("getSignaturesForAddress", wallet, {"limit": 1000})
+        reussies = [s for s in toutes if not s["err"]]
+        if len(reussies) < SIGNATURES_MIN or time.time() - reussies[0]["blockTime"] > INACTIF_J * 86400:
+            return toutes  # trop peu de trades, ou il a arrêté : le reste ne changerait rien
         comptes = self.lire("getTokenAccountsByOwner", wallet, {"mint": c.USDC},
                             {"encoding": "jsonParsed", "commitment": "confirmed"})["value"]
         dollars = max((self.lire("getSignaturesForAddress", a["pubkey"], {"limit": 1000}) for a in comptes),
@@ -470,7 +473,10 @@ class Chercheur:
                 self.ventes_ailleurs(wallet, trades, liste)
                 positions = self.copiables(trades)
                 gains = self.gains(positions)
-                if chances(gains) < min(doute, len(gains) / 40) * c.BONS:
+                # Les vrais bons achètent rarement plus d'un coin par jour : au-delà, ses chances comptent moins.
+                jours = max(1, (positions[-1]["debut"] - positions[0]["debut"]) / 86400)
+                par_jour = max(1, (len(positions) - 1) / jours)
+                if chances(gains) / par_jour ** 1.5 < min(doute, len(gains) / 40) * c.BONS:
                     return False, texte(gains), 0
             if not suivi and len(positions) >= SUIVI[0]:
                 suivi = True
