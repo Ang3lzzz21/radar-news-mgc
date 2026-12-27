@@ -409,13 +409,12 @@ def analyser_tx(tx, wallet):
     if meta.get("err"):
         return None
     comptes = tx["transaction"]["message"]["accountKeys"]
-    i = next((k for k, c in enumerate(comptes) if c["pubkey"] == wallet), None)
-    if i is None or not comptes[i].get("signer"):
-        return None  # un tiers peut envoyer des tokens au wallet pour piéger les copieurs
     if any(c["pubkey"] == PARIS for c in comptes):
         return None  # un pari n'est pas un coin : il ne se revend pas, il se gagne ou se perd
-
-    lamports = meta["postBalances"][i] - meta["preBalances"][i]
+    # Il ne signe pas toujours : ses ordres automatiques (« vends s'il double »), c'est fomo qui les passe pour lui.
+    i = next((k for k, c in enumerate(comptes) if c["pubkey"] == wallet), None)
+    signe = i is not None and comptes[i].get("signer")
+    lamports = 0 if i is None else meta["postBalances"][i] - meta["preBalances"][i]
     if i == 0:
         lamports += meta.get("fee", 0)
 
@@ -431,7 +430,9 @@ def analyser_tx(tx, wallet):
     sol = (lamports + ecarts.pop(SOL, 0)) / LAMPORTS
     usd = sum(ecarts.pop(m, 0) for m in STABLES) / 1e6
     hausses = {m: e for m, e in ecarts.items() if e > 0}
-    if hausses:  # les applications offrent parfois une poussière d'un autre token avec l'achat
+    # Les applications offrent parfois une poussière d'un autre token avec l'achat. S'il n'a pas signé, c'est peut-être
+    # un piège à copieurs : on ne trie pas, et deux tokens reçus à la fois ne comptent pas.
+    if hausses and signe:
         hausses = {m: e for m, e in hausses.items() if e > max(hausses.values()) / 1000}
     baisses = {m: e for m, e in ecarts.items() if e < 0}
     en_usd = abs(usd) > 0.1

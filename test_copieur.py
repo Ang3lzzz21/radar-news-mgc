@@ -49,13 +49,25 @@ def test_analyser():
     assert v["sens"] == "vente" and v["part"] == 0.75
     assert c.analyser_tx(tx(0, 0, 500), W) is None                  # airdrop
     assert c.analyser_tx(tx(-0.002, 0, 500), W) is None             # airdrop réclamé
-    assert c.analyser_tx(tx(-1, 0, 500, signer=False), W) is None
     assert c.analyser_tx(tx(-1, 0, 500, err={"x": 1}), W) is None
     assert c.analyser_tx(tx(-1, 0, 500), X) is None
     assert c.analyser_tx(tx(-1, 500, 400, extra=[(X, 9, 0)]), W) is None  # dépôt dans un pool
     pari = tx(**ACHAT)
     pari["transaction"]["message"]["accountKeys"].append({"pubkey": c.PARIS, "signer": False})
     assert c.analyser_tx(pari, W) is None
+
+
+def test_ordre_automatique():
+    """« Vends s'il double » : fomo vend et signe pour lui. Mais un tiers peut aussi lui envoyer des tokens."""
+    v = c.analyser_tx(tx(0, 10**6, 0, signer=False, extra=[(USDC, 0, 5_247_184)]), W)
+    assert (v["sens"], v["mint"], v["montant"], v["part"]) == ("vente", M, "5 $", 1.0)
+    ailleurs = tx(0, 500, 250, extra=[(USDC, 0, 6_000_000)])        # seuls ses comptes de tokens sont cités
+    ailleurs["transaction"]["message"]["accountKeys"] = [{"pubkey": "fomo", "signer": True}]
+    assert c.analyser_tx(ailleurs, W)["part"] == 0.5
+    achat = dict(avant=0, apres=10**6, signer=False)
+    assert c.analyser_tx(tx(**achat, extra=[(USDC, 50_000_000, 0)]), W)["sens"] == "achat"
+    assert c.analyser_tx(tx(**achat), W) is None                    # offert : il n'a rien payé
+    assert c.analyser_tx(tx(**achat, extra=[(USDC, 50_000_000, 0), (X, 0, 480)]), W) is None  # un piège ?
 
 
 @pytest.mark.parametrize("dollar", [USDC, USDT])
