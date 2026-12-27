@@ -166,6 +166,7 @@ class Chercheur:
         self.releves = {}   # {signature: de combien le prix a bougé après ce trade}
         self.verifies = set()  # coins qu'il a l'air de garder, et dont on a cherché la vente ailleurs
         self.gagnants = set()  # le coin qui l'a fait remarquer
+        self.souple = False    # joue-t-il des coins tout neufs ? Le bot ne les copie alors que tant qu'ils sont petits
         try:
             self.e = json.loads(fichier.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -409,7 +410,19 @@ class Chercheur:
                                for t in fiches)
         return [p for p in positions for offre, dates in [self.fiches[p["mint"]]]
                 if p["mint"][:8] not in self.gagnants and p["prix"] * offre <= c.CAP_MAX
+                and not (self.souple and self.valeur(p, offre) > c.CAP_SOUPLE)
                 and not c.trop_vite(dates, p["debut"]) and not trop_petit(p["achat"])]
+
+    def valeur(self, p, offre):
+        """Ce que valait le coin à son achat, en SOL."""
+        prix = p["achat"]["prix"]
+        return prix[1] * offre / c.LAMPORTS if prix and prix[0] == c.SOL else p["prix"] * offre / self.prix_sol()
+
+    def est_souple(self, wallet):
+        """Joue-t-il des coins tout neufs, encore chez quelques wallets ? C'est écrit dans la liste, ou on l'a vu
+        acheter surtout avec des traders qui en jouent."""
+        communs = [souple for souple, wallets in self.e["autour"].values() if wallet in wallets]
+        return sum(communs) > len(communs) / 2 or any(l[0] == wallet and SOUPLE in l for l in self.liste())
 
     def ventes_ailleurs(self, wallet, trades, liste):
         """Certains achètent dans fomo, puis revendent dans une autre application, en SOL : leur compte en dollars n'en
@@ -468,7 +481,7 @@ class Chercheur:
         la part `doute` de celles d'un inconnu."""
         for memoire in self.fiches, self.releves, self.verifies:
             memoire.clear()  # sinon la mémoire du petit serveur se remplirait, mois après mois
-        self.gagnants = self.remarque(wallet)
+        self.gagnants, self.souple = self.remarque(wallet), self.est_souple(wallet)
         toutes = self.mouvements(wallet)
         signatures = [s for s in toutes if not s["err"]]
         if len(signatures) < SIGNATURES_MIN:
@@ -685,9 +698,7 @@ class Chercheur:
               + (f". Prometteur, à revoir dans {ESPOIR_J} jours" if espoir else ""), flush=True)
         if not bon:
             return None
-        communs = [souple for souple, wallets in self.e["autour"].values() if wallet in wallets]
-        return {"wallet": wallet, "nom": nom, "resultat": resultat, "depuis": time.time(),
-                "souple": sum(communs) > len(communs) / 2 or any(l[0] == wallet and SOUPLE in l for l in self.liste())}
+        return {"wallet": wallet, "nom": nom, "resultat": resultat, "depuis": time.time(), "souple": self.souple}
 
 
 def au_plus(nombre, attendus):

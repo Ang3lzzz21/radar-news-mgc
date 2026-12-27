@@ -390,6 +390,15 @@ def test_gros_coins(chaine, x):
     assert h.Chercheur(x.fichier).etudier(BON)[1].endswith("(41 coins)")
     assert max(chaine.offres_lues) <= 100
 
+    # Ceux qui jouent des coins tout neufs : jusqu'à 200 SOL seulement, donc ici 20 000 $, qu'ils paient en dollars ou en SOL.
+    chaine.offre, chaine.inconnu = [19_000, 21_000], ""
+    for monnaie in USDC, WSOL:
+        chaine.monnaie = monnaie
+        h.CANDIDATS.write_text(f"{BON} toto souple\n")
+        assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (40 coins)")
+        h.CANDIDATS.write_text(f"{BON} toto\n")
+        assert x.etudier(BON)[1].endswith("(80 coins)")
+
 
 def test_coins_montes_trop_vite(chaine, x):
     """Le bot les refuse : l'étude ne les compte pas non plus."""
@@ -544,6 +553,7 @@ def test_deja_lus(chaine, x):
     h.CANDIDATS.write_text(f"{BON} toto {c.jour(1)} souple\n")
     assert x.candidats() == []
     h.CANDIDATS.write_text(f"{BON} toto souple\n")      # le bot devra accepter ses coins, détenus par quelques wallets
+    chaine.offre = [10_000]                             # et encore tout petits
     assert x.candidats() == [(BON, "toto")] and x.tour()["souple"] is True
     for texte in "", f"{c.jour(-h.REVOIR_J)}\n{'P' * 8}\n":  # fichier vide, ou études trop anciennes
         h.DEJA_LUS.write_text(texte)
@@ -553,7 +563,7 @@ def test_deja_lus(chaine, x):
 def test_compagnons(chaine, x, capsys):
     """Une étude sur deux va à ceux qui achètent souvent les mêmes coins que nos traders, au même moment."""
     lui, vendeur, robot, loin = "L" * 44, "V" * 44, "R" * 44, "O" * 44
-    x.suivis = lambda: {lui}
+    x.suivis, chaine.offre = lambda: {lui}, [10_000]
     h.CANDIDATS.write_text(f"{NUL} titi\n")
 
     def trade(mint, wallet, k, dollars=50, err=None):

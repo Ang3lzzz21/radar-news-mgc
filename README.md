@@ -135,12 +135,13 @@ Plus de 28 000 wallets ont été passés au crible, et les trades de 21 000 d'en
 
 | À l'essai | Copies | Gain moyen par copie | Copies gagnantes | Chances d'être vraiment bon |
 |---|---|---|---|---|
-| xGCX…Xmkg, avec ses anciens wallets | 159 | +18 % (entre +10 % et +26 %) | 64 % | 95 % |
-| AKzv…jgjZ | 56 | +23 % (entre +5 % et +41 %) | 61 % | 8 % |
+| xGCX…Xmkg, avec ses anciens wallets | 141 | +23 % (entre +14 % et +32 %) | 65 % | 95 % |
+| AKzv…jgjZ | 53 | +28 % (entre +9 % et +47 %) | 64 % | 15 % |
+| 6K9g…EUDu | 22 | +30 % (entre +9 % et +51 %) | 73 % | 7 % |
 | miloshquant | 49 | +24 % (entre +5 % et +43 %) | 49 % | 7 % |
+| Dgv3…tJKT | 49 | +19 % (entre +3 % et +35 %) | 59 % | 6 % |
 | ALxK…yK19 | 143 | +6 % (entre −1 % et +13 %) | 47 % | 3 % |
-| 6K9g…EUDu | 30 | +20 % (entre +1 % et +39 %) | 67 % | 3 % |
-| Dgv3…tJKT | 73 | +11 % (entre −1 % et +23 %) | 52 % | 2 % |
+| 98Vk…AmdQ | 15 | +54 % (entre +11 % et +97 %) | 67 % | 2 % |
 | 2CaG…76gF, avec son ancien wallet | 45 | +16 % (entre −2 % et +34 %) | 42 % | 2 % |
 | J7nr…hNPZ | 84 | +10 % (entre −3 % et +23 %) | 32 % | 1 % |
 | 4CdL…jLF7 | 14 | +64 % (entre +9 % et +119 %) | 50 % | 1 % |
@@ -149,7 +150,9 @@ Plus de 28 000 wallets ont été passés au crible, et les trades de 21 000 d'en
 
 Rien ne prouve donc pour l'instant qu'on gagne de l'argent en les copiant. Un trader réussit son essai quand, après au moins 10 copies fictives, il gagne et a au moins deux chances sur trois d'être vraiment bon.
 
-Attention à xGCX…Xmkg, Dgv3…tJKT, AKzv…jgjZ et 6K9g…EUDu : ils achètent presque toujours les mêmes coins, qui viennent sans doute d'une même équipe. Elle en lance plusieurs par semaine et achète elle-même la moitié des tokens à la naissance. Le prix monte pendant quelques minutes ou quelques heures, puis elle vend tout d'un coup : ces coins finissent presque tous à zéro. Ces quatre traders sont donc un seul pari, pas quatre : ils gagnent, perdent ou s'arrêtent ensemble. Pour eux, et pour les wallets trouvés autour d'eux, le copieur accepte que quelques wallets, ou le créateur du coin, détiennent autant de tokens, mais il ne leur laisse pas plus de cinq places sur dix.
+Attention à xGCX…Xmkg, AKzv…jgjZ, 6K9g…EUDu, Dgv3…tJKT et 98Vk…AmdQ : ils achètent presque toujours les mêmes coins, qui viennent sans doute d'une même équipe. Elle en lance plusieurs par semaine et achète elle-même la moitié des tokens à la naissance. Le prix monte pendant quelques minutes ou quelques heures, puis elle vend tout d'un coup : ces coins finissent presque tous à zéro. Ces cinq traders sont donc un seul pari, pas cinq : ils gagnent, perdent ou s'arrêtent ensemble. Pour eux, et pour les wallets trouvés autour d'eux, le copieur accepte que quelques wallets, ou le créateur du coin, détiennent autant de tokens, mais il ne leur laisse pas plus de cinq places sur dix.
+
+Il ne les copie que si le coin est encore petit : 200 SOL de valeur totale au plus, soit environ 12 000 $. Plus on achète ces coins bas, plus on gagne : sur dix wallets qui y jouent, les copies ont rapporté 57 % en moyenne sous 130 SOL, 14 % entre 130 et 200 SOL, et fait perdre 10 % au-dessus. Leurs notes, dans le tableau, tiennent compte de cette limite.
 
 Derrière xGCX…Xmkg, il y a une seule personne et au moins quinze wallets, qui envoient tous leur argent au même compte d'échange. Elle a acheté presque tous les coins de cette équipe depuis juillet 2026, le plus souvent dans la minute qui suit leur naissance : elle en fait peut-être partie. Son passé est donc bien plus long que celui de ce wallet, ouvert en novembre : la copier aurait rapporté chaque mois depuis juillet. Rien ne dit que cette équipe continuera pareil. Comme cette personne change souvent de wallet, le bot sait chercher le suivant (point 4, plus bas).
 
@@ -176,7 +179,7 @@ Les vraiment bons sont très rares : il peut se passer des semaines entre deux t
 
 ### Fonctionnement
 
-- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si c'est son premier achat de ce coin (en racheter rapporte moins), s'il y a mis au moins 5 $, s'il garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 40 SOL de liquidité, soit environ 2 400 $, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, sauf pour les quatre traders ci-dessus, revente possible, et pas « monté trop vite »).
+- **Achat** : 0,1 SOL fictif (ou un dixième de votre vrai argent), si c'est son premier achat de ce coin (en racheter rapporte moins), s'il y a mis au moins 5 $, s'il garde encore tout, si le prix n'a pas pris plus de 15 % depuis son achat, et si le coin passe les contrôles (100 000 $ de valeur totale au plus, 40 SOL de liquidité, soit environ 2 400 $, création et gel de tokens désactivés, pas trop de tokens chez le créateur ou chez quelques gros wallets, sauf pour les cinq traders ci-dessus, dont les coins doivent valoir 200 SOL au plus, revente possible, et pas « monté trop vite »).
 - **Tout petit achat** : quand un trader met moins de 5 $, il ne fait que tester. Le bot ne le copie pas : chez les mêmes traders, ces achats rapportent 9 % de moins par copie que les autres.
 - **Coin monté trop vite** : il a quitté sa plateforme de lancement pour le grand marché dans son premier quart d'heure, et on l'achèterait pendant ce quart d'heure. Le bot le refuse, même si le trader l'achète : sur 3 490 copies relues, ceux-là perdent deux fois plus que les autres (-30 % contre -15 %), et deux sur cinq n'ont jamais été revendus.
 - **Vente** : quand il vend, et dans la même proportion. Dès qu'une copie vaut trois fois sa mise, le bot vend tout sans l'attendre : sur 3 521 copies arrivées là, attendre le trader rapportait un tiers de moins en moyenne. Il n'y a pas de stop : la perte maximale est la mise. Un coin gardé plus de 30 jours est vendu.

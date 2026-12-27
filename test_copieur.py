@@ -85,6 +85,10 @@ def test_refus_token():
     assert c.refus_token({**BON, "liquidity": 3000}, 60) == "" and c.refus_token({**BON, "liquidity": 2000}, 45) == ""
     assert c.refus_token({**BON, "liquidity": 3000}, 100) == "liquidité trop faible (3 000 $)"
     assert c.refus_token({**BON, "liquidity": 2000}, 60) and c.refus_token({**BON, "liquidity": 2000}, 60, souple=True)
+    # Et tant que ces coins sont petits : au-delà de 200 SOL, les copier fait perdre. Les autres traders n'ont pas cette limite.
+    jeune = {**BON, "circSupply": 1e9, "decimals": 6}
+    assert c.refus_token(jeune, 60, True, 199e-15) == "" == c.refus_token(jeune, 60, False, 201e-15) == c.refus_token(BON, 60, True, 1)
+    assert c.refus_token(jeune, 60, True, 201e-15) == "coin déjà monté (12 060 $)"
 
 
 def test_trop_vite():
@@ -487,6 +491,16 @@ def test_jamais_deux_fois(bot, monkeypatch):
         await asyncio.sleep(0)
     asyncio.run(f())
     assert bot.p.positions[F]["quantite"] == pytest.approx(depart / 2, abs=1)
+
+
+def test_coins_encore_petits(bot, monkeypatch, capsys):
+    """Un trader « souple » n'est copié que si le coin vaut encore moins de 200 SOL, au prix que lui a payé."""
+    prix = c.analyser_tx(tx(**ACHAT), W)["prix"]
+    bot.p.e["selection"]["traders"][0]["souple"] = True
+    for valeur, achete in (201, False), (199, True):
+        monkeypatch.setattr(c, "infos_token", lambda m, v=valeur: {**BON, "circSupply": v / prix / 10**6, "decimals": 6})
+        jouer(bot, monkeypatch, tx(**ACHAT))
+        assert bool(bot.p.positions) is achete and ("coin déjà monté" in capsys.readouterr().out) is not achete
 
 
 def test_entourage(bot, monkeypatch):

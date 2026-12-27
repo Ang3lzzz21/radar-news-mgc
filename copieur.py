@@ -81,6 +81,8 @@ TRADERS_MAX = reglage("COPIEUR_TRADERS_MAX", 10)       # suivis en même temps, 
 SOUPLES_MAX = 5          # dont tant de « souples » au plus : ils achètent les mêmes coins, et perdent ou s'arrêtent ensemble
 LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_SOL", 40.0)  # SOL ; un coin qui vient de naître en a 30
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
+CAP_SOUPLE = 200         # SOL : la limite pour les « souples ». Leurs coins retombent d'un coup, souvent vers 280 : plus on
+                         # achète bas, plus on gagne (+25 % sur 407 copies en dessous, −10 % sur 79 au-dessus)
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
 JEUNE = 900              # secondes : un coin déjà sur le grand marché à cet âge est monté trop vite
@@ -401,8 +403,9 @@ def trop_vite(t, heure):
     return bool(naissance and passage and passage <= heure < min(naissance) + JEUNE)
 
 
-def refus_token(t, sol, souple=False):
+def refus_token(t, sol, souple=False, prix=0):
     """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus. `sol` : dollars pour un SOL.
+    `prix` : celui du trader, en SOL par unité.
     `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets ou chez leur créateur. On les
     copie tous, comme son étude les compte : écarter ceux du créateur évitait des pertes en septembre, mais faisait
     rater les plus gros gains ensuite (+31 % en moyenne sur 19 de ces coins, contre +21 % sur 104 autres)."""
@@ -421,7 +424,8 @@ def refus_token(t, sol, souple=False):
     if audit.get("freezeAuthorityDisabled") is not True:
         return "le créateur peut geler la revente"
     if souple:
-        return ""
+        valeur = prix * (t.get("circSupply") or 0) * 10 ** (t.get("decimals") or 0)
+        return f"coin déjà monté ({milliers(valeur * sol)} $)" if valeur > CAP_SOUPLE else ""
     if createur > CREATEUR_MAX:
         return f"le créateur détient encore {createur:.0f} % des tokens"
     if gros is None:
@@ -919,7 +923,7 @@ class Copieur:
                         asyncio.to_thread(coter, mint, SOL, essai))
                     quantite = int(recu * (1 - GLISSEMENT))
                     hausse = mise / max(quantite, 1) / prix - 1
-                    raison = refus_token(infos, sol, self.p.souple(wallet))
+                    raison = refus_token(infos, sol, self.p.souple(wallet), prix)
                     if not raison and ordre["valeur"] * (1 if ordre["en_usd"] else sol) < ACHAT_MIN:
                         raison = f"il n'a mis que {ordre['montant']}"
                     if not raison and hausse > HAUSSE_MAX:
