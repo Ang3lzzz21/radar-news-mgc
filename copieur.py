@@ -828,12 +828,12 @@ class Copieur:
                       faits=[s for s in repere.get("faits", []) if s not in reglees])
         self.p.sauver()
 
-    async def signatures(self, wallet, limite, delai=10):
+    async def signatures(self, wallet, limite, **options):
         """Ses transactions depuis le repère, la plus récente d'abord, et parmi elles celles qui sont nouvelles."""
         repere = self.repere(wallet)
         liste = await asyncio.to_thread(rpc, "getSignaturesForAddress", wallet, {
             "commitment": "confirmed", "limit": limite,
-            **({"until": repere["signature"]} if repere["signature"] else {})}, delai=delai)
+            **({"until": repere["signature"]} if repere["signature"] else {})}, **options)
         for s in liste:
             s["blockTime"] = s.get("blockTime") or time.time()
         # Des trades plus vieux que le repère ? Ce serveur ne le connaît pas (il est en retard
@@ -841,15 +841,20 @@ class Copieur:
         perdu = any(s["blockTime"] < repere["heure"] for s in liste)
         return liste, [s for s in liste if s["blockTime"] >= repere["heure"] + perdu]
 
-    async def regarder(self, wallet, bloc):
-        """Son compte a bougé après ce bloc : trouve tout de suite pourquoi. Ses dernières transactions sont sous la
+    async def regarder(self, wallet, bloc, compte):
+        """Ce compte à lui a bougé après ce bloc : trouve tout de suite pourquoi. Ses dernières transactions sont sous la
         main de Solana, mais en demander une de trop l'envoie fouiller ses archives, et il met parfois dix secondes
         ou davantage. On demande donc en même temps la dernière, les deux et les quatre dernières."""
         trouve = asyncio.Event()
 
         async def demander(limite):
             try:
-                _, nouvelles = await self.signatures(wallet, limite)
+                if compte == wallet:
+                    _, nouvelles = await self.signatures(wallet, limite, patience=())
+                else:  # des dollars reçus n'apparaissent que dans la liste de son compte en dollars, pas dans la sienne
+                    nouvelles = [s for s in await asyncio.to_thread(
+                        rpc, "getSignaturesForAddress", compte, {"commitment": "confirmed", "limit": limite},
+                        patience=()) if s["slot"] > bloc]
             except ErreurApi:
                 return  # on redemande bientôt, et une relecture complète passera derrière
             if any(s["slot"] > bloc for s in nouvelles):
@@ -872,7 +877,7 @@ class Copieur:
         parfois lent."""
         neuf = not self.repere(wallet)["signature"]
         try:
-            liste, nouvelles = await self.signatures(wallet, 20 if neuf else 1000, ARCHIVES)
+            liste, nouvelles = await self.signatures(wallet, 20 if neuf else 1000, delai=ARCHIVES)
         except ErreurApi as e:
             if wallet not in self.muets:  # une seule ligne par panne
                 self.muets.add(wallet)
@@ -1421,7 +1426,7 @@ class Copieur:
                 self.comptes[w] = time.time() - 3300, self.comptes.get(w, (0, []))[1]
 
     async def bouges(self, wallets):
-        """{wallet: dernier bloc où il n'avait pas bougé}, pour ceux dont les SOL ou les dollars viennent de changer.
+        """{wallet: (dernier bloc où il n'avait pas bougé, ce qui a bougé)}, si ses SOL ou ses dollars viennent de changer.
         Une seule question pour tous, et Solana y répond toujours vite."""
         await self.relire_comptes([w for w in wallets if w not in self.comptes])
         vieux = [w for w in wallets if time.time() - self.comptes[w][0] > 3600]
@@ -1437,10 +1442,14 @@ class Copieur:
             if bloc < self.bloc[1] and time.time() - self.bloc[0] < 60:
                 return {}  # serveur en retard sur un autre
             self.bloc = time.time(), bloc
-            for (w, _), compte in zip(questions[i:], r["value"]):
-                soldes.setdefault(w, (bloc, []))[1].append(compte and (compte["lamports"], compte["data"][0]))
-        avant, self.soldes = self.soldes, soldes
-        return {w: avant[w][0] for w in wallets if w in avant and avant[w][1] != soldes[w][1]}
+            for (w, compte), etat in zip(questions[i:], r["value"]):
+                soldes.setdefault(w, (bloc, {}))[1][compte] = etat and (etat["lamports"], etat["data"][0])
+        avant, self.soldes, bouges = self.soldes, soldes, {}
+        for w in wallets:
+            for compte, etat in soldes[w][1].items():
+                if w in avant and avant[w][1].get(compte, etat) != etat:
+                    bouges[w] = avant[w][0], compte  # ses dollars plutôt que ses SOL, si les deux ont bougé
+        return bouges
 
     async def boucle_veille(self):
         """Regarde sans cesse si le compte d'un trader vient de bouger. Relit aussi leurs trades de temps en
@@ -1449,8 +1458,8 @@ class Copieur:
         while True:
             wallets = sorted(self.wallets())
             try:
-                for w, bloc in (await self.bouges(wallets)).items():
-                    self.lancer(self.regarder(w, bloc))
+                for w, (bloc, compte) in (await self.bouges(wallets)).items():
+                    self.lancer(self.regarder(w, bloc, compte))
                 depuis = 0
             except ErreurApi as e:
                 if not depuis:  # une seule ligne par panne

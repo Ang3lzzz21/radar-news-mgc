@@ -543,6 +543,8 @@ class Chaine:
         self.recentes = None                            # celles que Solana retrouve quand ses archives sont en panne
         self.retard = 0                                 # celles que la liste ne montre pas encore
         self.bloc = None                                # serveur en retard
+        self.demandes, self.quota = [], 10**6           # listes demandées, et combien Solana en accepte
+        self.compte = "dollars"                         # celui avec lequel le trader paie
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "lire_transaction", self.lire)
 
@@ -551,16 +553,20 @@ class Chaine:
         t["slot"] = len(self.txs) + 1
         self.txs[signature] = t
 
-    def rpc(self, methode, sujet, options, delai=10):
+    def rpc(self, methode, sujet, options, delai=10, patience=None):
         if methode == "getTokenAccountsByOwner":
             return {"value": [{"pubkey": "dollars"}]}
         if methode == "getMultipleAccounts":            # chaque trade change les dollars du wallet
             bloc = self.bloc or len(self.txs)
             trades = [n for n in list(self.txs)[:bloc] if "PUB" not in n]
             return {"context": {"slot": bloc}, "value": [{"lamports": 0, "data": [f"{len(trades)} $", "base64"]}
-                                                         if compte == "dollars" else None for compte in sujet]}
+                                                         if compte == self.compte else None for compte in sujet]}
         assert methode == "getSignaturesForAddress"
-        noms = list(self.txs)[::-1]
+        self.demandes.append(sujet)
+        if len(self.demandes) > self.quota:
+            raise c.ErreurApi("code 429")
+        # Des dollars reçus n'apparaissent que dans la liste de son compte en dollars, et les publicités jamais.
+        noms = [n for n in self.txs if ("PUB" if sujet == "dollars" else "DEPOT") not in n][::-1]
         chaudes = noms[:self.recentes]
         noms = noms[self.retard:]
         if options.get("until") in noms:                # comme le vrai serveur : introuvable = toute la liste
@@ -717,10 +723,12 @@ def test_veille(bot, monkeypatch):
     assert sorted("Vente" in t for t in bot.messages[1:]) == [False, True]  # la vente, et « répond de nouveau »
 
 
-def test_archives_en_panne(bot, monkeypatch):
+@pytest.mark.parametrize("compte", ["dollars", W])
+def test_archives_en_panne(bot, monkeypatch, compte):
     """Solana ne retrouve plus que les toutes dernières transactions : achats et ventes sont copiés quand même."""
     vite(monkeypatch)
     chaine = Chaine(monkeypatch)
+    chaine.compte = compte
     for n in range(20):
         chaine.ajouter(f"VIEUX {n}", tx(**ACHAT))
     chaine.recentes = 0
@@ -736,13 +744,15 @@ def test_archives_en_panne(bot, monkeypatch):
     assert chaine.lues == ["A"]
     chaine.ajouter("V", tx(1, 10**6, 5 * 10**5), age=0)
     chaine.retard, chaine.recentes = 1, 2               # et elle cache d'abord la vente
+    chaine.demandes.clear()
 
     def fin():
-        if "PUB" in chaine.lues:
+        if chaine.demandes.count(compte) > 5:
             chaine.retard = 0
         return bot.p.positions[F]["quantite"] < depart
     veiller(bot, fin)
-    assert chaine.lues == ["A", "PUB", "V"] and W in bot.muets
+    lues = ["A", "V"] if compte == "dollars" else ["A", "PUB", "V"]
+    assert chaine.lues == lues and W in bot.muets
     repere = bot.p.e["reperes"][W]
     assert repere["signature"] == "" and repere["faits"] == ["A", "V"]
 
@@ -750,7 +760,7 @@ def test_archives_en_panne(bot, monkeypatch):
     b = c.Copieur(c.Portefeuille(bot.p.fichier))
     b.dire, b.traders, chaine.recentes = bot.dire, {W}, None
     veiller(b, lambda: b.p.e["reperes"][W]["signature"] == "V")
-    assert "A" not in chaine.lues[3:] and "V" not in chaine.lues[3:] and b.p.positions[F]["quantite"] == reste
+    assert set(chaine.lues[len(lues):]) <= {"PUB"} and b.p.positions[F]["quantite"] == reste
     assert b.p.e["reperes"][W]["faits"] == []
 
 
@@ -768,6 +778,27 @@ def test_achat_vu_apres_la_vente(bot, monkeypatch):
     chaine.recentes = None
     veiller(bot, lambda: bot.p.e["reperes"][W]["signature"] == "V")
     assert chaine.lues == ["V", "A"] and not bot.p.positions and not bot.messages
+
+
+def test_depot_puis_achat(bot, monkeypatch):
+    """Il reçoit des dollars, puis achète aussitôt. Solana n'accepte que dix demandes de liste toutes les dix secondes :
+    si le dépôt les prenait toutes, on ne verrait l'achat qu'à la relecture suivante."""
+    vite(monkeypatch)
+    chaine = Chaine(monkeypatch)
+    chaine.ajouter("VIEUX", tx(**ACHAT))
+    veiller(bot, lambda: bot.p.e["reperes"].get(W, {}).get("signature") == "VIEUX" and W in bot.soldes)
+    monkeypatch.setattr(bot, "rattraper", lambda w: asyncio.sleep(0))
+    chaine.demandes.clear()
+    chaine.quota = 10
+
+    def fin():
+        if "DEPOT" not in chaine.txs:
+            chaine.ajouter("DEPOT", tx(sol=0, avant=5, apres=5), age=1)
+        elif "DEPOT" in chaine.lues and "A" not in chaine.txs:
+            chaine.ajouter("A", tx(**ACHAT), age=0)
+        return F in bot.p.positions
+    veiller(bot, fin)
+    assert chaine.lues == ["DEPOT", "A"] and chaine.demandes == ["dollars"] * 6
 
 
 def test_solana_previent(bot, monkeypatch):
@@ -825,9 +856,9 @@ def test_solana_previent(bot, monkeypatch):
     # Son compte a bougé au bloc 2 : Solana vient de le dire, inutile de le lui redemander. Au bloc 3, il n'a rien dit.
     demandes = []
     monkeypatch.setattr(c, "rpc", lambda methode, *a, **k: demandes.append(methode) or [])
-    asyncio.run(bot.regarder(W, 1))
+    asyncio.run(bot.regarder(W, 1, W))
     assert bot.annonces == {W: 2} and not demandes
-    asyncio.run(bot.regarder(W, 2))
+    asyncio.run(bot.regarder(W, 2, W))
     assert len(demandes) == 60
 
 
@@ -838,15 +869,15 @@ def test_bouges(bot, monkeypatch):
     bouges = lambda: asyncio.run(bot.bouges([W, "autre"]))
     assert bouges() == bouges() == {}
     chaine.ajouter("A", tx(**ACHAT))
-    assert bouges() == {W: 1, "autre": 1} and bouges() == {}
+    assert bouges() == {W: (1, "dollars"), "autre": (1, "dollars")} and bouges() == {}
     chaine.bloc = 1
     assert bouges() == {}
     bot.bloc = bot.bloc[0] - 61, bot.bloc[1]            # toujours « en retard » : c'est l'autre qui s'était trompé
-    assert bouges() == {W: 2, "autre": 2}
+    assert bouges() == {W: (2, "dollars"), "autre": (2, "dollars")}
     chaine.bloc = None
-    assert bouges() == {W: 1, "autre": 1}
+    assert bouges() == {W: (1, "dollars"), "autre": (1, "dollars")}
     chaine.ajouter("B", tx(**ACHAT))
-    assert bouges() == {W: 2, "autre": 2} and asyncio.run(bot.bouges([])) == {}
+    assert bouges() == {W: (2, "dollars"), "autre": (2, "dollars")} and asyncio.run(bot.bouges([])) == {}
 
     # Une heure après, Solana ne retrouve plus leurs comptes en dollars : la veille continue avec ceux qu'elle connaît.
     demandes, panne = [], True
