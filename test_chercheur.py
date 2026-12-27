@@ -283,6 +283,8 @@ def test_ventes_ailleurs(chaine, x):
     assert chaine.demandes.count("getSignaturesForAddress") == 2 + 10 + 2 * h.ESSAIS_PRIX
     chaine.fois, chaine.actuel = [.5], 9.0              # il revend à perte des coins qui ont remonté sans lui
     assert x.etudier(BON)[:2] == (False, "-55% par copie, à 0% près (5 coins)")
+    chaine.ailleurs, chaine.delai = 1, 2                # il revend tout ailleurs, avant que notre copie n'arrive
+    assert x.etudier(BON)[1] == "trop peu de coins gardés assez longtemps (0)"
 
 
 def test_trades_recents(chaine, x):

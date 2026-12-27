@@ -469,9 +469,10 @@ class Chercheur:
             if n >= 150 and len(positions) / n * len(signatures) < 0.7 * COINS_MIN:
                 return False, "il trade toujours les mêmes coins, ou les revend trop vite", 0
             if len(positions) >= juger:
-                juger = len(positions) + max(1, len(positions) // 10)
                 self.ventes_ailleurs(wallet, trades, liste)
                 positions = self.copiables(trades)
+            if len(positions) >= juger:
+                juger = len(positions) + max(1, len(positions) // 10)
                 gains = self.gains(positions)
                 # Les vrais bons achètent rarement plus d'un coin par jour : au-delà, ses chances comptent moins.
                 jours = max(1, (positions[-1]["debut"] - positions[0]["debut"]) / 86400)
