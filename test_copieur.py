@@ -224,18 +224,44 @@ def test_question_rare(monkeypatch):
 
 
 def test_trades_du_bloc(monkeypatch):
-    """Cherche dans la réponse de Solana telle qu'il l'envoie, sans la déplier."""
-    def transaction(signature, *comptes):
-        cles = [{"pubkey": k, "signer": False, "source": "transaction", "writable": True} for k in comptes]
-        return {"meta": {"err": None, "postTokenBalances": [{"mint": M, "owner": W}]},
-                "transaction": {"accountKeys": cles, "signatures": [signature, "seconde"]}, "version": 0}
-    reponse = {"jsonrpc": "2.0", "id": 1, "result": {"blockTime": 1, "transactions": [
-        transaction("a1", "autre", W), transaction("b2", "autre"), transaction("c3", W, W + "x")]}}
-    demandes = []
-    monkeypatch.setattr(c, "demander", lambda req, delai: demandes.append(json.loads(req.data)) or json.dumps(
-        reponse, separators=(",", ":")).encode())
-    assert c.trades_du_bloc(5, W) == ["a1", "c3"] and c.trades_du_bloc(5, "personne") == []
-    assert demandes[0]["method"] == "getBlock" and demandes[0]["params"][0] == 5
+    """Un trade lu dans son bloc dit la même chose que lu seul. Solana refuse de le montrer seul : on le lit dans son bloc."""
+    def transaction(signature, t, *comptes):
+        cles = t["transaction"]["message"]["accountKeys"] + [{"pubkey": k, "signer": False} for k in comptes]
+        return {"meta": t["meta"], "transaction": {"accountKeys": cles, "signatures": [signature, "seconde"]}, "version": 0}
+    achat, autre = tx(**ACHAT), json.loads(json.dumps(tx(**ACHAT)).replace(W, "autre"))
+    reponse = {"jsonrpc": "2.0", "id": 1, "result": {"blockTime": 7, "parentSlot": 4, "transactions": [
+        transaction("a1", autre, "tiers"), transaction("b2", achat), transaction("c3", autre, W + "x")]}}
+    demandes, refusees, heure = [], ["getTransaction"], [1000.0]
+
+    def demander(req, delai):
+        demandes.append(json.loads(req.data)["method"])
+        if demandes[-1] in refusees:
+            raise urllib.error.HTTPError(req.full_url, 429, "x", {}, io.BytesIO(b"trop"))
+        if demandes[-1] == "getTransaction":
+            return b'{"result": {"lue": "seule"}}'
+        return json.dumps(reponse, indent=indent).encode()
+    monkeypatch.setattr(c, "demander", demander)
+    monkeypatch.setattr(c.time, "time", lambda: heure[0])
+    monkeypatch.setattr(c.time, "sleep", lambda s: heure.__setitem__(0, heure[0] + s))
+    for indent in (None, 1):
+        monkeypatch.setattr(c, "LUES", c.OrderedDict())
+        monkeypatch.setattr(c, "REFUS", {})
+        assert c.trades_du_bloc(5, W) == ["b2"] and c.trades_du_bloc(5, "personne") == [] and list(c.LUES) == ["b2"]
+        assert c.analyser_tx(c.LUES["b2"], W) == c.analyser_tx(achat, W) and c.LUES["b2"]["blockTime"] == 7
+        assert c.LUES["b2"]["slot"] == 5
+        demandes.clear()
+        assert c.lire_transaction("b2") == c.LUES["b2"] and not demandes
+        assert c.lire_transaction("c3", 5) == c.LUES["c3"] and demandes == ["getTransaction", "getBlock"]
+
+    # Solana refuse aussi le bloc : on ne le redemande pas avant dix secondes, et la transaction, de moins en moins souvent.
+    refusees.append("getBlock")
+    demandes.clear()
+    with pytest.raises(c.ErreurApi, match="d4… non lue"):
+        c.lire_transaction("d4", 5)
+    assert demandes.count("getBlock") == 2 and demandes.count("getTransaction") < 9 and heure[0] < 1016
+    refusees.clear()
+    assert c.lire_transaction("d4", 5) == {"lue": "seule"}
+    heure[0] += 10
     reponse = {"error": {"code": -32007, "message": "Slot 5 was skipped, or missing due to ledger jump"}}
     assert c.trades_du_bloc(5, W) == []
     reponse = {"error": {"code": -32004, "message": "Block not available for slot 5"}}
@@ -357,7 +383,7 @@ def bot(tmp_path, monkeypatch):
 def jouer(b, monkeypatch, *txs):
     async def f():
         for n, t in enumerate(txs):
-            monkeypatch.setattr(c, "lire_transaction", lambda s, t=t: t)
+            monkeypatch.setattr(c, "lire_transaction", lambda s, bloc, t=t: t)
             await b.sur_signature(W, f"{time.time()}{n}")
         await asyncio.sleep(0)
     asyncio.run(f())
@@ -460,7 +486,7 @@ def test_mauvais_jour(bot, monkeypatch):
 
 def jouer_comme(b, monkeypatch, qui, t):
     """La même transaction, faite par un autre trader."""
-    monkeypatch.setattr(c, "lire_transaction", lambda s: json.loads(json.dumps(t).replace(W, qui)))
+    monkeypatch.setattr(c, "lire_transaction", lambda s, bloc: json.loads(json.dumps(t).replace(W, qui)))
 
     async def f():
         await b.sur_signature(qui, f"{time.time()}{qui}")
@@ -611,7 +637,7 @@ def test_vente_pendant_un_achat(bot, monkeypatch):
     """Le trader revend aussitôt, et sa vente est lue avant son achat : on revend quand même."""
     txs = {"A": tx(**ACHAT), "V": tx(1, 500, 0)}
     monkeypatch.setattr(c, "lire_transaction",
-                        lambda s: (time.sleep(0.15 if s == "A" else 0), txs[s])[1])
+                        lambda s, bloc: (time.sleep(0.15 if s == "A" else 0), txs[s])[1])
 
     async def f():
         await asyncio.gather(bot.sur_signature(W, "A"), bot.sur_signature(W, "V"))
@@ -624,7 +650,7 @@ def test_jamais_deux_fois(bot, monkeypatch):
     """La même vente, lue deux fois en même temps, ne compte qu'une fois."""
     jouer(bot, monkeypatch, tx(**ACHAT))
     depart = bot.p.positions[F]["quantite"]
-    monkeypatch.setattr(c, "lire_transaction", lambda s: tx(1, 10**6, 5 * 10**5))
+    monkeypatch.setattr(c, "lire_transaction", lambda s, bloc: tx(1, 10**6, 5 * 10**5))
 
     async def f():
         assert await asyncio.gather(bot._traiter(W, "V"), bot._traiter(W, "V")) == ["ordre"] * 2
@@ -725,8 +751,9 @@ class Chaine:
             raise c.ErreurApi("Block not available for slot 2")
         return [n for n, t in self.txs.items() if t["slot"] == bloc and compte == self.compte]
 
-    def lire(self, signature):
+    def lire(self, signature, bloc):
         self.lues.append(signature)
+        assert bloc in (0, self.txs[signature]["slot"])
         if signature in self.illisibles:
             raise c.ErreurApi("illisible")
         return self.txs[signature]

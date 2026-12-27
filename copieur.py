@@ -169,6 +169,7 @@ class SansRoute(ErreurApi):
 
 LIENS = deque()  # connexions avec Solana restées ouvertes, et libres en ce moment
 REFUS = {}       # {question rare : heure à laquelle Solana l'acceptera de nouveau}
+LUES = OrderedDict()  # {signature : transaction trouvée en lisant un bloc}
 
 
 def connecter(url):
@@ -302,35 +303,55 @@ def rpc(methode, *params, **options):
     return r["result"]
 
 
-def lire_transaction(signature):
-    """Insiste une douzaine de secondes : la transaction peut ne pas être encore lisible."""
-    erreur, fin = "introuvable", time.time() + 12
+def lire_transaction(signature, bloc=0):
+    """Insiste une douzaine de secondes : la transaction peut ne pas être encore lisible. Et Solana refuse parfois de la
+    montrer. Si on connaît son bloc, on l'y cherche alors : il compte ces deux questions séparément."""
+    erreur, fin, pause = "introuvable", time.time() + 12, 0.4
     while time.time() < fin:
         try:
-            tx = rpc("getTransaction", signature, {
+            tx = LUES.get(signature) or rpc("getTransaction", signature, {
                 "encoding": "jsonParsed", "commitment": "confirmed",
-                "maxSupportedTransactionVersion": 1})
+                "maxSupportedTransactionVersion": 1}, patience=())
             if tx:
                 return tx
         except ErreurApi as e:
-            erreur = e
-        time.sleep(0.4)
+            erreur, pause = e, min(3, 2 * pause)
+            try:
+                if bloc and isinstance(e, Refus) and trades_du_bloc(bloc, signature):
+                    continue
+            except ErreurApi:
+                pass
+        time.sleep(pause)
     raise ErreurApi(f"transaction {signature[:8]}… non lue ({erreur})")
 
 
-def trades_du_bloc(bloc, compte):
-    """Les transactions de ce bloc qui touchent ce compte. Un bloc pèse jusqu'à dix mégaoctets : on y cherche l'adresse
-    comme dans un texte, car un petit serveur n'a pas la mémoire qu'il faut pour le déplier."""
+def trades_du_bloc(bloc, cherche):
+    """Les signatures des transactions de ce bloc qui citent ce compte, ou celle-là si on cherche une signature. Les
+    transactions vont dans LUES : elles ont tout ce qu'il faut pour être comprises. Un bloc pèse jusqu'à dix mégaoctets,
+    et on le déplie transaction par transaction, car un petit serveur n'a pas assez de mémoire pour l'avoir en entier."""
     texte = solana("getBlock", bloc, {
         "encoding": "json", "transactionDetails": "accounts", "rewards": False, "commitment": "confirmed",
-        "maxSupportedTransactionVersion": 1}, delai=15, patience=(), lire=bytes)
-    if b'"transactions"' not in texte:
-        if b"skipped" in texte:
+        "maxSupportedTransactionVersion": 1}, delai=15, patience=(), lire=bytes.decode)
+    debut = re.search(r'"transactions"\s*:\s*\[\s*', texte)
+    if not debut:
+        if "skipped" in texte:
             return []  # personne n'a écrit ce bloc-là
-        raise ErreurApi(f"Solana getBlock : {texte[:150].decode('utf-8', 'replace')}")
-    adresse = f'"pubkey":"{compte}"'.encode()
-    return [re.search(rb'"signatures":\["(\w+)"', tx)[1].decode()
-            for tx in texte.split(b'"transaction":{')[1:] if adresse in tx]
+        raise ErreurApi(f"Solana getBlock : {texte[:150]}")
+    trouvees, lecteur, i = [], json.JSONDecoder(), debut.end()
+    if f'"{cherche}"' not in texte:
+        return []
+    heure = re.search(r'"blockTime"\s*:\s*(\d+)', texte)
+    while texte[i] == "{":
+        tx, fin = lecteur.raw_decode(texte, i)
+        if texte.find(f'"{cherche}"', i, fin) >= 0:
+            contenu = tx["transaction"]
+            trouvees.append(contenu["signatures"][0])
+            LUES[trouvees[-1]] = {"slot": bloc, "blockTime": int(heure[1]) if heure else int(time.time()),
+                                  "meta": tx["meta"], "transaction": {"message": contenu}}
+        i = re.compile(r"[\s,]*").match(texte, fin).end()
+    while len(LUES) > 100:
+        LUES.popitem(last=False)
+    return trouvees
 
 
 def solde_token(wallet, mint, bloc=0):
@@ -870,13 +891,13 @@ class Copieur:
         while len(self.vues) > 5000:
             self.vues.popitem(last=False)
 
-    async def sur_signature(self, wallet, signature):
+    async def sur_signature(self, wallet, signature, bloc=0):
         """Traite une transaction, une seule fois. Renvoie "ordre", "rien", ou "" si une panne oblige à y revenir."""
         if signature in self.p.e["reperes"].get(wallet, {}).get("faits", ()):
             return "ordre"  # copié avant un redémarrage
         cle = wallet, signature
         if cle not in self.vues:
-            self.retenir(cle, asyncio.ensure_future(self._traiter(wallet, signature)))
+            self.retenir(cle, asyncio.ensure_future(self._traiter(wallet, signature, bloc)))
         resultat = self.vues[cle]
         if not isinstance(resultat, str):
             try:
@@ -889,11 +910,11 @@ class Copieur:
             self.vues.pop(cle, None)
         return resultat
 
-    async def _traiter(self, wallet, signature):
+    async def _traiter(self, wallet, signature, bloc=0):
         self.priorite = time.time() + 15
         # On lit tout de suite, mais on traite les trades d'un wallet dans l'ordre : une vente
         # lue plus vite que l'achat qui la précède serait ignorée.
-        lecture = asyncio.create_task(asyncio.to_thread(lire_transaction, signature))
+        lecture = asyncio.create_task(asyncio.to_thread(lire_transaction, signature, bloc))
         async with self.verrou(wallet):
             try:
                 tx = await lecture
@@ -983,7 +1004,7 @@ class Copieur:
                 trouve.set()
             if 1 < limite == len(nouvelles) < 20:  # il y en a peut-être encore d'autres
                 self.lancer(demander(2 * limite))
-            await asyncio.gather(*(self.prevenu(wallet, s["signature"])
+            await asyncio.gather(*(self.prevenu(wallet, s["signature"], s["slot"])
                                    for s in reversed(nouvelles) if not s.get("err")))
 
         async def fouiller():
@@ -1002,7 +1023,7 @@ class Copieur:
                     except ErreurApi:
                         await asyncio.sleep(pause)
                 for s in signatures:
-                    self.lancer(self.prevenu(wallet, s))
+                    self.lancer(self.prevenu(wallet, s, n))
                 vues += len(signatures)
             if vues:
                 trouve.set()
@@ -1042,7 +1063,7 @@ class Copieur:
             if s.get("err"):
                 continue
             try:
-                resultat = await self.sur_signature(wallet, s["signature"])
+                resultat = await self.sur_signature(wallet, s["signature"], s["slot"])
             except Exception:  # une transaction inattendue ne doit pas bloquer les suivantes
                 traceback.print_exc()
                 continue
@@ -1663,12 +1684,12 @@ class Copieur:
                 self.retenir((wallet, signature), "rien")
             return
         self.annonces[wallet] = max(bloc, self.annonces.get(wallet, 0))
-        self.lancer(self.prevenu(wallet, signature))
+        self.lancer(self.prevenu(wallet, signature, bloc))
 
-    async def prevenu(self, wallet, signature):
+    async def prevenu(self, wallet, signature, bloc):
         """Traite le trade annoncé. On insiste : une panne d'un instant ferait attendre la relecture suivante."""
         for pause in PAUSES_AVIS:
-            if await self.sur_signature(wallet, signature):
+            if await self.sur_signature(wallet, signature, bloc):
                 return
             await asyncio.sleep(pause)
 
