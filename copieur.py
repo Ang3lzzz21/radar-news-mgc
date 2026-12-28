@@ -619,6 +619,7 @@ class Portefeuille:
         liste = json.loads(TRADERS.read_text(encoding="utf-8"))
         if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
             self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]}, endormis=[])
+        self.recales = {*liste.get("recales", [])}  # trouvés par le bot, puis écartés par une vérification plus poussée
 
     def sauver(self):
         self.fichier.parent.mkdir(exist_ok=True)
@@ -1479,7 +1480,7 @@ class Copieur:
 
         def garde(t):
             w = t["wallet"]
-            if w in ecartes | conseilles:
+            if w in ecartes | conseilles | self.p.recales:
                 return False
             if t.get("essai") and self.p.copies(w)[0] < ESSAI_COPIES and time.time() - t["depuis"] > ESSAI_J * 86400:
                 return False

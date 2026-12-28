@@ -1239,6 +1239,20 @@ def test_choisir_traders(bot, monkeypatch):
     assert bot.annonce_traders().endswith(f" : {c.milliers(1234)}, prometteurs à revoir : 1).")
 
 
+def test_trouve_puis_recale(bot):
+    """Le bot l'avait trouvé, mais une vérification plus poussée l'a recalé : il laisse sa place. Le coin déjà acheté
+    comme lui est suivi jusqu'à la vente."""
+    bot.p.e["trouves"] = [dict(wallet=X, nom="x", resultat="+25% par copie, à 9% près (60 coins)", depuis=time.time())]
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {W, X}
+    bot.p.acheter("m1", "UN", X, 10**6)
+    bot.p.sauver()
+    c.TRADERS.write_text(json.dumps({**json.loads(c.TRADERS.read_text()), "recales": [X]}))
+    bot.p = c.Portefeuille(bot.p.fichier)
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {W} and bot.p.e["trouves"] == [] and X in bot.wallets()
+
+
 def test_les_meilleurs_places(bot, monkeypatch):
     """Les places vont à ceux qui ont le plus de chances d'être bons. Un trader conseillé qui s'endort laisse la sienne."""
     monkeypatch.setattr(c, "TRADERS_MAX", 2)
