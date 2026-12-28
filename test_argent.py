@@ -518,10 +518,10 @@ def test_vendu_avant_sa_chute(b, banque, monkeypatch):
     monkeypatch.setattr(c, "infos_token", lambda m: {**BON, "circSupply": 125, "decimals": 6})  # 125 SOL à l'achat
     jouer(b, banque, tx(**ACHAT))
     b = demarrer(banque, monkeypatch)
-    banque.prix[M] = 2100.0
+    banque.prix[M] = 2200.0
     surveiller(b)
     assert b.p.positions[M]["offre"] == 125 * 10**6 and juste(b, banque)
-    banque.prix[M] = 2400.0
+    banque.prix[M] = 2220.0                                  # 1,25 % de moins que le vrai prix : 281 SOL
     assert "le coin vaut 280 SOL" in surveiller(b)[0] and not b.p.positions and juste(b, banque)
 
 
@@ -537,6 +537,21 @@ def test_frais_plafonnes(b, banque):
     assert banque.commandes[-1]["priorityFeeLamports"] == "2000000" and not b.p.positions
 
 
+def test_demi_mise(b, banque, monkeypatch):
+    """Avec du vrai argent, on met deux fois moins sur le coin d'un « souple » qui vaut déjà plus de 130 SOL."""
+    for souple, valeur, mise in (True, 129, .1), (True, 131, .05), (False, 131, .1):
+        b.p.e["selection"]["traders"][0]["souple"] = souple
+        monkeypatch.setattr(c, "infos_token", lambda m, v=valeur: {**BON, "circSupply": v, "decimals": 6})
+        monkeypatch.setattr(c, "MILLIARD", valeur * 10**6)
+        jouer(b, banque, tx(**ACHAT))
+        assert b.p.positions[M]["cout"] == pytest.approx(mise, rel=.03)
+        assert "Achat en vrai" in b.messages[-1] and ("demi-mise" in b.messages[-1]) is (mise < .1)
+        assert "Vente en vrai" in ecrire(b, "/vendre")[0] and juste(b, banque)
+    for total, entiere, demie in (.1, .02, .02), (.3, .03, .02), (4, .4, .2), (50, 1, .5):
+        b.p.e["reel"]["lamports"] = total * SOL
+        assert (b.p.mise_reelle(), b.p.mise_reelle(.5)) == pytest.approx((entiere, demie))
+
+
 def test_arret_pendant_un_devis(b, banque, monkeypatch, capsys):
     """/stop pendant qu'un achat se prépare : rien n'est acheté, même en fictif."""
     commander = a.commander_suivi
@@ -549,7 +564,8 @@ def test_arret_pendant_un_devis(b, banque, monkeypatch, capsys):
     assert not b.p.positions and "achats arrêtés" in capsys.readouterr().out
 
 
-def test_moitie_perdue(b, banque, monkeypatch):
+def test_un_tiers_perdu(b, banque, monkeypatch):
+    """Il s'arrête quand l'argent perd un tiers depuis son plus haut : les gains encaissés sont protégés aussi."""
     reel, w = b.p.e["reel"], b.wallet.adresse
     assert b.p.mise_reelle() == pytest.approx(0.1, abs=.001) and reel["base"] == pytest.approx(1, abs=.001)
     banque.sol[w] += SOL
@@ -563,14 +579,29 @@ def test_moitie_perdue(b, banque, monkeypatch):
     banque.tokens[w, M] = 9 * 10**5
     banque.sol[w] -= int(.9 * SOL)
     reel["lamports"] = banque.sol[w]
-    banque.prix[M] = 460.0
+    banque.prix[M] = 650.0
     assert not surveiller(b) and reel["etat"] == "actif"
-    banque.prix[M] = 400.0
-    assert "la moitié est perdue" in surveiller(b)[0] and reel["etat"] == "pause"
+    banque.prix[M] = 620.0
+    assert "un tiers est perdu" in surveiller(b)[0] and reel["etat"] == "pause"
     assert not surveiller(b) and M in b.p.positions
     assert "Écris <b>OUI</b> pour reprendre" in ecrire(b, "/argent")[0]
-    assert "C'est parti" in ecrire(b, "OUI")[0] and reel["base"] < .5 and not surveiller(b)
+    assert "C'est parti" in ecrire(b, "OUI")[0] and reel["base"] < .7 and not surveiller(b)
+    banque.prix[M] = 2000.0
     assert "Vente en vrai" in ecrire(b, "/vendre")[0] and not b.p.positions and reel["etat"] == "actif"
+    assert not surveiller(b) and reel["base"] == pytest.approx(1.9, abs=.03) and reel["depose"] == pytest.approx(1, abs=.001)
+
+    b.p.acheter(M, "XYZ", W, 9 * 10**5, cout=1.8)       # presque tout, au double du prix : 1,9 SOL au plus haut
+    banque.tokens[w, M] = 9 * 10**5
+    banque.sol[w] -= int(1.8 * SOL)
+    reel["lamports"] = banque.sol[w]
+    banque.prix[M] = 2900.0                             # un gain pas encore encaissé ne compte pas
+    assert not surveiller(b) and reel["base"] == pytest.approx(1.9, abs=.03)
+    banque.prix[M] = 1400.0
+    assert not surveiller(b) and reel["etat"] == "actif"
+    banque.prix[M] = 1200.0                             # il reste plus que le dépôt, mais un tiers des gains est parti
+    message = surveiller(b)[0]
+    assert "un tiers est perdu" in message and "contre 1.9 au plus haut" in message and b.total_reel() > 1.1
+    assert "Vente en vrai" in ecrire(b, "/vendre")[0] and juste(b, banque)
     assert "aucun coin" in ecrire(b, "/vendre")[0]
 
 

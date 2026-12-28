@@ -87,6 +87,9 @@ CAP_SOUPLE = 200         # SOL : la limite pour les « souples ». Leurs coins d
                          # plus on gagne (+25 % sur 407 copies en dessous, −10 % sur 79 au-dessus)
 CIBLE_SOUPLE = 280       # SOL : à cette valeur, on les revend sans attendre le trader. En décembre, dix sur dix-sept ont
                          # plafonné entre 300 et 351 : attendre rapporte peu, et ils s'effondrent sans prévenir
+DEMI_SOUPLE = 130        # SOL : au-dessus, on y met deux fois moins de vrai argent. Revendus à 280, ils ont rapporté 63 % en
+                         # moyenne quand on les avait achetés en dessous (37 coins), et 13 % au-dessus (87 coins)
+MILLIARD = 1e15          # unités : leurs coins naissent avec un milliard de tokens, à six décimales
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
 JEUNE = 900              # secondes : un coin déjà sur le grand marché à cet âge est monté trop vite
@@ -99,6 +102,7 @@ ACHAT_MIN = 5            # dollars mis par le trader : en dessous il teste, et o
 
 GLISSEMENT = 0.01        # 1 % perdu en plus de la cotation, à chaque ordre
 FRAIS_ORDRE = 0.001      # SOL de frais de réseau par ordre
+FRAIS_POOL = 0.0125      # part gardée par la plateforme de lancement : les cotations l'ont déjà retirée
 ALLER_RETOUR_MAX = 0.15  # perte maximale acceptée si on revendait aussitôt
 VENTE_MIN = 0.25         # les petites ventes du trader sont regroupées jusqu'à 25 %
 RESTE_MIN = 0.20         # on ne garde pas moins de 20 % d'une mise : les frais la mangeraient
@@ -132,7 +136,9 @@ DEPOT_MIN = 0.1          # SOL qu'il faut pour commencer
 RESERVE = 0.02           # SOL toujours gardés pour les frais
 ESSAI_REEL = 0.01        # SOL du petit échange d'essai, avant le premier achat
 PERTE_JOUR_REELLE = 0.2  # part de son argent perdue dans la journée : on attend le lendemain
-PERTE_REELLE_MAX = 0.5   # part de son argent perdue : on n'achète plus sans son accord
+PERTE_REELLE_MAX = 1 / 3  # part perdue depuis le plus haut : on n'achète plus sans son accord. Si les traders deviennent
+                         # mauvais au bout de deux mois, on finit gagnant une fois sur deux, au lieu d'une sur quatre en
+                         # attendant d'avoir perdu la moitié du dépôt (simulation)
 FRAIS_MAX = 0.05         # frais de réseau acceptés, en part de la mise
 ORDRES_RATES = 3         # essais avant d'abandonner un achat
 COPIES_REEL, CHANCE_REEL = 10, 2 / 3  # copies fictives, et chances d'être bon, avant de suivre un trader pour de vrai
@@ -601,7 +607,7 @@ class Portefeuille:
             "lamports": 0,       # solde du wallet d'après nos propres transactions
             "bloc": 0,           # bloc de la dernière : un serveur en retard sur elle ne compte pas
             "depose": 0.0,       # SOL envoyés par l'utilisateur, moins ceux qu'il a repris
-            "base": 0.0,         # SOL à partir desquels on mesure les pertes
+            "base": 0.0,         # SOL au plus haut : on mesure les pertes à partir de là
             "gain_jour": 0.0, "ordres": {}, "traders": {}})
         for cle, p in list(self.positions.items()):  # notés par une version plus ancienne du bot
             p.setdefault("reel", False)
@@ -649,8 +655,8 @@ class Portefeuille:
         libre = self.e["reel"]["lamports"] / LAMPORTS
         return libre, libre + sum(p["cout"] for p in self.positions.values() if p["reel"])
 
-    def mise_reelle(self):
-        return round(min(MISE_REELLE_MAX, max(MISE_REELLE_MIN, PART_REELLE * self.argent_reel()[1])), 4)
+    def mise_reelle(self, part=1):
+        return round(max(MISE_REELLE_MIN, part * min(MISE_REELLE_MAX, PART_REELLE * self.argent_reel()[1])), 4)
 
     def refus_achat(self, mint, wallet, reel=False):
         if self.tenues(mint, wallet) or reel and mint in self.positions:
@@ -1099,8 +1105,6 @@ class Copieur:
             return True
         async with self.verrou(mint):
             reel = self.en_reel(wallet)
-            mise = self.p.mise_reelle() if reel else MISE
-            frais = FRAIS_ORDRE * min(1, mise / MISE)
             retard = time.time() - heure
             raison = self.p.refus_achat(mint, wallet, reel)
             if retard > RETARD_MAX * 60:
@@ -1112,6 +1116,9 @@ class Copieur:
                 try:
                     prix = ordre["prix"] / (await self.prix_sol() if ordre["en_usd"] else 1)
                     sol = self.sol_usd[1] or await self.prix_sol()  # le dernier connu suffit pour la liquidité
+                    demi = self.p.souple(wallet) and prix * MILLIARD > DEMI_SOUPLE
+                    mise = self.p.mise_reelle(0.5 if demi else 1) if reel else MISE
+                    frais = FRAIS_ORDRE * min(1, mise / MISE)
                     essai = max(1, int(mise / prix))  # ce qu'il aurait eu pour notre mise
                     # Tout en même temps : chaque seconde compte.
                     infos, (recu, pret), retour = await asyncio.gather(
@@ -1162,7 +1169,7 @@ class Copieur:
         # Sans attendre Telegram : le trader a peut-être déjà revendu.
         self.lancer(self.dire(
             f"🟢 <b>Achat {'en vrai' if reel else 'fictif'} de {radar.esc(symbole)}</b> : {mise:.4g} SOL"
-            f"{dollars(mise, self.sol_usd[1])}\n"
+            f"{dollars(mise, self.sol_usd[1])}{', demi-mise : le coin a déjà monté' if reel and demi else ''}\n"
             f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
             f"il y a {duree(time.time() - heure)}\n"
             f"Prix : {hausse:+.0%} par rapport au sien. "
@@ -1348,12 +1355,17 @@ class Copieur:
             self.valeurs.get(m, p["cout"]) for m, p in self.p.positions.items() if p["reel"])
 
     async def limiter_pertes(self):
-        reel = self.p.e["reel"]
-        if reel["etat"] == "actif" and self.total_reel() < (1 - PERTE_REELLE_MAX) * reel["base"]:
+        reel, total = self.p.e["reel"], self.total_reel()
+        if reel["etat"] != "actif":
+            return
+        # Au plus haut, les gains encaissés comptent. Ceux des coins encore en cours, pas encore : ils peuvent s'envoler.
+        reel["base"] = max(reel["base"], self.p.argent_reel()[0] + sum(
+            min(p["cout"], self.valeurs.get(m, 0)) for m, p in self.p.positions.items() if p["reel"]))
+        if total < (1 - PERTE_REELLE_MAX) * reel["base"]:
             reel["etat"] = "pause"
             self.p.sauver()
-            await self.dire("🛑 <b>J'arrête d'acheter avec ton argent : la moitié est perdue.</b>\n"
-                            f"Il reste {self.total_reel():.3g} SOL sur {reel['base']:.3g}. Je continue les ventes.\n"
+            await self.dire("🛑 <b>J'arrête d'acheter avec ton argent : un tiers est perdu.</b>\n"
+                            f"Il reste {total:.3g} SOL, contre {reel['base']:.3g} au plus haut. Je continue les ventes.\n"
                             "/retirer pour récupérer le reste, ou <b>OUI</b> pour continuer quand même.")
 
     def _solder(self, cle, quantite, recu, raison):
@@ -1390,7 +1402,8 @@ class Copieur:
             if not p:
                 return
             try:
-                self.valeurs[cle] = net(await asyncio.to_thread(coter, mint, SOL, p["quantite"]))
+                cotation = await asyncio.to_thread(coter, mint, SOL, p["quantite"])
+                self.valeurs[cle] = net(cotation)
             except SansRoute:
                 self.valeurs[cle] = 0.0
                 p["echecs"] += 1
@@ -1405,7 +1418,7 @@ class Copieur:
                 await self._vendre(cle, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
             elif self.valeurs[cle] >= GAIN_MAX * p["cout"]:
                 await self._vendre(cle, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
-            elif self.valeurs[cle] / p["quantite"] * p.get("offre", 0) >= CIBLE_SOUPLE:
+            elif cotation / LAMPORTS / (1 - FRAIS_POOL) / p["quantite"] * p.get("offre", 0) >= CIBLE_SOUPLE:
                 await self._vendre(cle, 1, f"le coin vaut {CIBLE_SOUPLE} SOL, et ceux-là montent rarement plus haut")
             elif await self._trader_parti(cle):
                 await self._vendre(cle, 1, "le trader n'a plus ce token")

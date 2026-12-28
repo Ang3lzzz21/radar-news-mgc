@@ -675,10 +675,10 @@ def test_vendu_avant_sa_chute(bot, monkeypatch):
     for souple in False, True:
         bot.p.e["selection"]["traders"][0]["souple"], bot.prix = souple, 1000.0
         jouer(bot, monkeypatch, tx(**ACHAT))
-        bot.prix = 2100.0
+        bot.prix = 2200.0
         surveiller(bot)
         assert bot.p.positions[F]["offre"] == (125 * 10**6 if souple else 0)
-        bot.prix = 2300.0
+        bot.prix = 2220.0                                         # 1,25 % de moins que le vrai prix : 281 SOL
         surveiller(bot)
         assert (F in bot.p.positions) is not souple
         jouer(bot, monkeypatch, tx(1, 10**6, 0))

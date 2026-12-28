@@ -199,7 +199,7 @@ class Telecommande:
         await self.bot.dire(
             f"✅ <b>L'essai a marché</b> (il a coûté {self.reel.get('essai', 0):.4f} SOL).\n"
             f"Tu as {await self.en_dollars(libre)}. Je mettrai {await self.en_dollars(self.p.mise_reelle())} par achat, "
-            "et j'arrête d'acheter si la moitié est perdue.\n\n"
+            "moitié moins si le coin a déjà monté. J'arrête d'acheter si ton argent perd un tiers depuis son plus haut.\n\n"
             "Pour que je commence, écris <b>OUI</b>.\n\n"
             "/stop arrête les achats, /retirer te rend ton argent.\n"
             "⚠️ Avant de supprimer le serveur, fais /retirer : sinon cet argent est perdu.")
