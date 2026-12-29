@@ -238,13 +238,13 @@ def ecrire(b, *textes):
     return b.messages
 
 
-def jouer(b, banque, *txs):
-    """Le trader suivi fait ces transactions."""
+def jouer(b, banque, *txs, wallet=W):
+    """Le trader suivi fait ces transactions, ou les mêmes avec un autre de ses wallets."""
     async def f():
         for t in txs:
             signature = f"trader {len(banque.trader)}"
-            banque.trader[signature] = t
-            await b.sur_signature(W, signature)
+            banque.trader[signature] = json.loads(json.dumps(t).replace(W, wallet))
+            await b.sur_signature(wallet, signature)
         await dormir(0)
     asyncio.run(f())
 
@@ -510,6 +510,35 @@ def test_vrai_achat_malgre_les_essais(b, banque, capsys):
     assert not b.p.refus_achat(M, "C" * 44)                                      # mais son essai, lui, continue
     assert ecrire(b, "/vendre") and sorted(b.p.positions) == [f"{M}:{autre}", f"{M}:{un_autre}"] and juste(b, banque)
     assert "Copies en cours : 0" in b.bilan_reel() and "Copies en cours : 2" in b.bilan()
+
+
+def test_une_personne_deux_wallets_en_vrai(b, banque, monkeypatch, capsys):
+    """Un seul vrai achat pour ses deux wallets, gardé tant que l'un des deux garde, même après un redémarrage."""
+    autre = "A" * 44
+
+    def deux_wallets(b):
+        b.p.e["selection"]["traders"][0]["aussi"] = [autre]
+        return b
+
+    deux_wallets(b).messages.clear()
+    jouer(b, banque, tx(**ACHAT), wallet=autre)                      # le second achète le premier
+    jouer(b, banque, tx(**ACHAT))
+    assert b.p.positions[M]["gardes"] == {autre: 1, W: 1} and juste(b, banque) and len(b.messages) == 1
+    assert b.p.positions[M]["reel"] and "Achat en vrai" in b.messages[0] and "Comme Toto" in b.messages[0]
+    b = deux_wallets(demarrer(banque, monkeypatch))
+    depart = b.p.positions[M]["quantite"]
+    jouer(b, banque, tx(1, 10**6, 0), wallet=autre)                  # il vend tout, mais pas avec l'autre wallet
+    assert b.p.positions[M]["quantite"] == depart and not b.messages and juste(b, banque)
+    jouer(b, banque, tx(1, 10**6, 5 * 10**5))
+    assert b.p.positions[M]["quantite"] == pytest.approx(depart / 2, abs=1) and juste(b, banque)
+    jouer(b, banque, tx(1, 5 * 10**5, 0))
+    assert not b.p.positions and juste(b, banque) and b.p.e["reel"]["traders"][W]["copies"] == 1
+    jouer(b, banque, tx(**ACHAT))                                    # il en rachète avec le premier : déjà copié
+    assert not b.p.positions and juste(b, banque) and "déjà copié, avec un autre de ses wallets" in capsys.readouterr().out
+    jouer(b, banque, tx(**ACHAT), tx(1, 10**6, 0), tx(**ACHAT), wallet=autre)
+    jouer(b, banque, tx(**ACHAT))
+    assert b.p.positions[M]["gardes"] == {autre: 1, W: 1} and juste(b, banque)
+    assert "Vente en vrai" in ecrire(b, "/vendre")[0] and not b.p.positions and juste(b, banque)
 
 
 def test_vendu_avant_sa_chute(b, banque, monkeypatch):

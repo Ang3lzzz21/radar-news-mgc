@@ -655,25 +655,25 @@ def test_transaction_perdue(chaine, x):
 
 
 def test_change_de_wallet(chaine, x, capsys):
-    """Un trader suivi s'est tu : le wallet qui envoie son argent au même endroit et achète encore prend la suite."""
+    """Un nouveau wallet d'un trader suivi envoie son argent au même endroit que l'ancien, et achète encore."""
     lui, heure = "L" * 44, time.time() - 7 * JOUR
     fiche = {"wallet": lui, "nom": "Lui", "resultat": "+18% par copie, à 8% près (159 coins)", "souple": True, "echange": ECHANGE}
     muets = []
-    x.silencieux = lambda: muets
+    x.personnes = lambda: muets
     chaine.envoi(lui, 3, 30)
     chaine.envoi(BON, 2, 20)
     chaine.envoi("P" * 44, .01, 20)                     # une publicité
     chaine.fois = [.5]
-    assert x.suite() is None and chaine.demandes == []  # il trade encore : rien à lire
+    assert x.suite() is None and chaine.demandes == []  # aucun compte d'échange connu : rien à lire
     muets.append((fiche, heure, {lui}))
     assert x.suite() is None and "autre wallet de Lui : -5" in capsys.readouterr().out  # BON achète, mais il perd
     assert list(x.e["echanges"][ECHANGE]["envois"]) == [lui, BON] and x.e["vus"] == {}
     lectures = len(chaine.demandes)
     chaine.fois = [2.0]
     assert x.suite() is None and len(chaine.demandes) == lectures  # pas deux fois en six heures
-    chaine.avance += h.SUITE_H * 3600
+    chaine.avance += h.SUITE_H[0] * 3600
     x.sauver()
-    x = h.Chercheur(x.fichier, silencieux=lambda: muets)
+    x = h.Chercheur(x.fichier, personnes=lambda: muets)
     chaine.pannes = ["panne"] + [None] * 9999
     x.echecs, chaine.fomo = {}, [{"signature": "f", "err": None}]
     suite = {**fiche, "wallet": BON, "nom": f"{c.court(BON)}, suite de Lui"}
@@ -699,6 +699,24 @@ def test_change_de_wallet(chaine, x, capsys):
         chaine.envoi(BON, 0, 20, dollars, signe)        # sans sa signature, c'est un marché qui paie, pas quelqu'un
         assert bool(x.suite()) is trouve, dollars
     chaine.envois_dollars = []
+
+    def actif(*notres, heures=h.SUITE_H[1], achats=()):
+        """Lui trade encore. Les coins que les traders suivis ont achetés : de ceux que BON a achetés il y a 13, 7 et 4 jours."""
+        chaine.avance += heures * 3600 + 1
+        x.e["autour"], x.e["achats"] = {c_: [True, {}] for c_ in notres}, [[time.time(), lui, c_, "s", True] for c_ in achats]
+        muets[0] = fiche, time.time() - (h.SILENCE_J - .1) * JOUR, {lui}
+        return (x.suite() or {}).get("wallet")
+    vieux, ancien, recent = (f"T{i:03}" + "y" * 40 for i in (30, 36, 39))
+    chaine.envoi(BON, 2, 20)
+    assert actif(ancien, recent) == BON and actif(ancien, achats=[recent]) == BON
+    assert actif(ancien) is None                        # un seul coin en commun : c'est peut-être un hasard
+    assert actif(vieux, recent) is None                 # l'autre date de plus de dix jours
+    assert actif(ancien, recent, heures=h.SUITE_H[0]) is None  # une fois par jour suffit
+    x.e["autour"], x.e["achats"] = {}, []               # il se tait : plus besoin de coins en commun, ni d'attendre un jour
+    for jours, trouve in (4.5, False), (6, True):       # mais BON doit en avoir acheté deux depuis
+        muets[0] = fiche, time.time() - jours * JOUR, {lui}
+        chaine.avance += h.SUITE_H[0] * 3600
+        assert bool(x.suite()) is trouve
     chaine.fois = [2.0] * 34 + [.5] * 6                 # une mauvaise semaine : un inconnu serait écarté, pas lui
     assert not x.etudier(BON)[0] and cherche() == f"{c.court(BON)}, suite de Lui"
 

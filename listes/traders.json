@@ -1,12 +1,18 @@
 {
- "date": 1798388964,
+ "date": 1798506535,
  "marche": [
   {
    "wallet": "xGCX8xZsb85xxUJmFPVB5oj82H8pqqjZJ9XtBsPXmkg",
    "nom": "xGCX…Xmkg",
    "resultat": "+23% par copie, à 9% près (141 coins, très risqués)",
    "souple": true,
-   "echange": "CXeJwEbDeTY7JmeXAiHvHMsByqYBCie3UPNsXaVRc2wf"
+   "echange": "CXeJwEbDeTY7JmeXAiHvHMsByqYBCie3UPNsXaVRc2wf",
+   "aussi": [
+    "4FWvw78y4eYhaqgMvZCbvnvuvMHhgzExmbxqx3xJ91vr",
+    "5iUqEYKEWhspuVmMgtBAZdifHVqXHFLuBePk7ZLCUUe4",
+    "98Vk8d748r1MN1bEa1HCYjeHZ4EdZbBeDpvtACjaAmdQ",
+    "CsktvjLqwLMRr3aFhmyHgTCS1pkz4yywQj6Zaq3WABW6"
+   ]
   },
   {
    "wallet": "AKzvpsucQqDN7DykPtHWDxREsrnj4yqryxB4peTCjgjZ",
@@ -68,6 +74,7 @@
   "APajqY2qKxsBPM6PdHVZBcRfdiEPdbYejQk1EU4ELhJ",
   "whxDhpNjKqHdUq61BnJSa1PLgzSjwMYebRZ4gnrehVn",
   "CjymCBkjifpdxgiUDMdSkjhiS7wvob2QWZ4vtnr4UR1P",
-  "451oF9NeyvZLLWssCPGMSu5bSCA1t2pCcMQL1VXWaFrW"
+  "451oF9NeyvZLLWssCPGMSu5bSCA1t2pCcMQL1VXWaFrW",
+  "BUR4f8GKVEonrw91vMrA2vFd13hwNJf6SuUiMRHKXCW9"
  ]
 }

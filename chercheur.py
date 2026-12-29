@@ -11,7 +11,7 @@ ils sont tous publics, inscrits sur la blockchain Solana.
 3. Pour les meilleurs, relève le vrai prix des coins au moment où notre copie serait arrivée, puis relit
    leur passé plus ancien : leurs bons résultats récents ne sont parfois que de la chance.
 
-Et quand un trader suivi s'arrête, il cherche si la même personne continue avec un autre wallet.
+Chaque jour, il cherche aussi si un trader suivi se sert d'un nouveau wallet, et plus souvent s'il se tait.
 
 Il va lentement exprès : le serveur public de Solana est partagé avec le bot, qui passe avant.
 """
@@ -71,8 +71,9 @@ COMPAGNON = 3            # coins en commun à partir desquels un wallet mérite 
 DOUBLE = 10              # secondes : deux wallets qui achètent les mêmes coins à si peu d'écart n'en font qu'un
 COINS_VUS = 200          # derniers coins dont on retient les acheteurs
 ESPOIR_J, ESPOIR = 10, 0.002  # ou moins, si ses chances d'être bon dépassent déjà nettement celles d'un inconnu
-SILENCE_J = 4            # jours sans trade avant de chercher si un trader suivi continue avec un autre wallet
-SUITE_H, SUITE_COINS = 6, 2  # heures entre deux de ces recherches ; coins qu'il doit avoir achetés depuis
+SILENCE_J = 2            # jours sans trade : ce trader a peut-être changé de wallet
+SUITE_H = 6, 24          # heures entre deux recherches de ses nouveaux wallets : quand il se tait, et le reste du temps
+SUITE_COINS, SUITE_J = 2, 10  # coins qu'un nouveau wallet doit avoir achetés, depuis tant de jours au plus
 ENVOIS_LUS = 300         # transactions relues sur son compte d'échange : environ un mois
 ENVOI_MIN = 0.2, 12      # SOL, dollars
 
@@ -158,9 +159,9 @@ def trop_petit(repere):
 
 
 class Chercheur:
-    def __init__(self, fichier, attente=5, occupe=lambda: False, suivis=lambda: (), silencieux=lambda: ()):
+    def __init__(self, fichier, attente=5, occupe=lambda: False, suivis=lambda: (), personnes=lambda: ()):
         self.fichier, self.attente, self.occupe, self.suivis = fichier, attente, occupe, suivis
-        self.silencieux = silencieux
+        self.personnes = personnes
         self.lectures = {}  # {méthode: heure de la dernière lecture}
         self.echecs = {}    # {wallet: études interrompues par une panne}
         self.sol = (0, 0)   # (heure, dollars pour un SOL)
@@ -311,22 +312,28 @@ class Chercheur:
         self.e["autour"][mint] = [souple, heures]
         self.e["autour"] = dict(list(self.e["autour"].items())[-COINS_VUS:])
 
-    # ------------------------------------------------------------ un trader suivi a-t-il changé de wallet ?
+    # ------------------------------------------------------------ un trader suivi a-t-il un nouveau wallet ?
 
     def suite(self):
-        """La fiche du wallet avec lequel continue un trader suivi qui s'est tu, sinon None. Les meilleurs changent
-        souvent de wallet pour ne pas être copiés, mais envoient toujours leur argent au même compte d'échange."""
-        for fiche, dernier, connus in self.silencieux():
+        """La fiche d'un nouveau wallet d'un trader suivi, sinon None. Les meilleurs en changent souvent pour ne pas être
+        copiés, et s'en servent quelques jours avant de laisser les anciens. Mais tous envoient leur argent au même
+        compte d'échange."""
+        for fiche, dernier, connus in self.personnes():
             echange = self.e["echanges"].setdefault(fiche["echange"], {"vu": 0, "envois": {}})
-            if time.time() - echange["vu"] < SUITE_H * 3600:
+            actif = time.time() - dernier < SILENCE_J * 86400
+            if time.time() - echange["vu"] < SUITE_H[actif] * 3600:
                 continue
             echange["vu"] = time.time()
             self.lire_envois(fiche["echange"], echange)
             # Un wallet qui s'arrête après son envoi ne servira plus : seuls comptent ses achats d'après.
-            coins = {w: self.coins_achetes(w, max(dernier, heure)) for w, heure in echange["envois"].items()
+            depuis = time.time() - SUITE_J * 86400 if actif else dernier
+            coins = {w: self.coins_achetes(w, max(depuis, heure)) for w, heure in echange["envois"].items()
                      if w not in connus}
-            for wallet in sorted((w for w in coins if coins[w] >= SUITE_COINS), reverse=True,
-                                 key=lambda w: (coins[w], echange["envois"][w])):
+            if actif:  # s'il n'achetait pas les mêmes coins que les traders suivis, ce wallet lui servirait à autre chose
+                notres = {*self.e["autour"], *(mint for _, _, mint, *_ in self.e["achats"])}
+                coins = {w: achetes & notres for w, achetes in coins.items()}
+            for wallet in sorted((w for w in coins if len(coins[w]) >= SUITE_COINS), reverse=True,
+                                 key=lambda w: (len(coins[w]), echange["envois"][w])):
                 # Il hérite de la confiance gagnée par les autres, sauf si ses propres copies disent le contraire.
                 _, resultat, _ = self.etudier(wallet, *JUGER_SUITE)
                 sien = c.lire_resultat(resultat)
@@ -364,11 +371,11 @@ class Chercheur:
                 lus[compte] = liste[0]["signature"]
 
     def coins_achetes(self, wallet, heure):
-        """Combien de coins ce wallet a achetés depuis cette heure, d'après ses trente dernières transactions."""
+        """Les coins que ce wallet a achetés depuis cette heure, d'après ses trente dernières transactions."""
         liste = [s for s in self.lire("getSignaturesForAddress", wallet, {"limit": 100})
                  if not s["err"] and s["blockTime"] > heure]
         ordres = [c.analyser_tx(tx, wallet) for s in liste[:30] if (tx := self.transaction(s["signature"]))]
-        return len({ordre["mint"] for ordre in ordres if ordre and ordre["sens"] == "achat"})
+        return {ordre["mint"] for ordre in ordres if ordre and ordre["sens"] == "achat"}
 
     # ------------------------------------------------------------ aurait-on gagné à le copier ?
 

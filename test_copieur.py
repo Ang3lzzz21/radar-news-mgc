@@ -505,12 +505,85 @@ def test_chacun_son_essai(bot, monkeypatch, capsys):
     assert "Copies en cours : 2" in bot.bilan() and "Achat ignoré" not in capsys.readouterr().out
     bot.prix = 2000.0
     jouer(bot, monkeypatch, tx(1, 10**6, 0))            # le premier vend tout : la copie de l'autre ne bouge pas
-    assert list(p) == [f"{M}:{X}"] and p[f"{M}:{X}"]["reste"] == 1 and "Acheté comme &lt;Toto&gt;." in bot.messages[-1]
+    assert list(p) == [f"{M}:{X}"] and p[f"{M}:{X}"]["gardes"] == {X: 1} and "Acheté comme &lt;Toto&gt;." in bot.messages[-1]
     bot.prix = 500.0
     jouer_comme(bot, monkeypatch, X, tx(.5, 10**6, 0))
     traders = bot.p.e["traders"]
     assert not p and [traders[w]["copies"] for w in (W, X)] == [1, 1] and traders[W]["gain"] > 0 > traders[X]["gain"]
     assert f"Acheté comme {c.court(X)}. Raison : le trader vend." in bot.messages[-1]
+
+
+def test_une_personne_deux_wallets(bot, monkeypatch, capsys):
+    """Une seule copie par coin, grâce au premier de ses wallets qui l'achète. On garde tant que l'un des deux garde."""
+    toto, p = bot.p.e["selection"]["traders"][0], bot.p.positions
+    toto["aussi"] = [X]
+    assert bot.wallets() == {W, X} and bot.p.nom(X) == "<Toto>" and "(2 wallets) : " in bot.ligne(W)
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    jouer_comme(bot, monkeypatch, X, tx(**ACHAT))
+    assert list(p) == [F] and p[F]["gardes"] == {W: 1, X: 1} and len(bot.messages) == 1
+    assert "Achat ignoré" not in capsys.readouterr().out
+    depart, bot.prix = p[F]["quantite"], 2000.0
+    jouer(bot, monkeypatch, tx(1, 10**6, 0))            # le premier a tout vendu, mais le second garde tout
+    surveiller(bot)
+    assert p[F]["quantite"] == depart and len(bot.messages) == 1 and p[F]["gardes"] == {W: 0, X: 1}
+    jouer_comme(bot, monkeypatch, X, tx(1, 10**6, 6 * 10**5))
+    assert p[F]["quantite"] == pytest.approx(.6 * depart, abs=1) and p[F]["gardes"] == {W: 0, X: 1}
+    jouer(bot, monkeypatch, tx(-1.1, 0, 10**6))         # le premier en rachète : on ne le suit plus sur ce coin
+    jouer_comme(bot, monkeypatch, X, tx(1, 6 * 10**5, 0))
+    assert not p and "Acheté comme &lt;Toto&gt;. Raison : le trader vend." in bot.messages[-1]
+    assert list(bot.p.e["traders"]) == [W] and bot.p.copies(X) == bot.p.copies(W) and bot.p.copies(X)[0] == 1
+
+    bot.prix = 1000.0
+    jouer_comme(bot, monkeypatch, X, tx(**ACHAT))       # vendu, puis acheté par le second : c'est trop tard
+    assert not p and "déjà copié, avec un autre de ses wallets" in capsys.readouterr().out
+    jouer(bot, monkeypatch, tx(**ACHAT))                # le premier, lui, repart de zéro
+    assert list(p) == [F]
+    bot.p.vendre(F, p[F]["quantite"], 0)
+
+    jouer_comme(bot, monkeypatch, X, autre := tx(**ACHAT, mint=(n := "N" * 44)))  # le second achète avant le premier
+    assert p[f"{n}:{X}"]["gardes"] == {X: 1}
+    jouer(bot, monkeypatch, tx(1, 10**6, 0, mint=n))    # le premier n'en avait pas acheté : cette vente ne dit rien
+    assert p[f"{n}:{X}"]["gardes"] == {X: 1}
+    jouer(bot, monkeypatch, autre)
+    toto["aussi"].append(M)
+    p[f"{n}:{X}"]["ouvert"] -= c.RAPIDE + 1
+    jouer_comme(bot, monkeypatch, M, autre)             # un troisième arrive bien plus tard : à la vente, il ne compte pas
+    assert list(p) == [f"{n}:{X}"] and p[f"{n}:{X}"]["gardes"] == {W: 1, X: 1}
+    p[f"{n}:{X}"]["ouvert"] += c.RAPIDE + 1
+    bot.prix = None                                     # invendable pour l'instant
+    jouer(bot, monkeypatch, tx(1, 10**6, 0, mint=n))
+    jouer_comme(bot, monkeypatch, X, tx(1, 10**6, 0, mint=n))
+    jouer_comme(bot, monkeypatch, M, autre)             # un achat de plus n'annule pas une vente décidée
+    bot.prix = 1000.0
+
+    async def f():
+        await bot.surveiller_position(f"{n}:{X}")
+    asyncio.run(f())
+    assert not p and bot.p.copies(M)[0] == 3 and set(bot.p.e["traders"]) == {W}
+
+
+def test_deux_wallets_ventes_manquees(bot, monkeypatch):
+    """Dernier filet : on ne vend que si aucun de ses wallets n'a plus le coin."""
+    bot.p.e["selection"]["traders"][0]["aussi"] = [X]
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    jouer_comme(bot, monkeypatch, X, tx(**ACHAT))
+    soldes, demandes = {W: 0, X: 5}, []
+    monkeypatch.setattr(c, "solde_token", lambda w, m: (demandes.append(w), soldes[w])[1])
+
+    def controler():
+        bot.p.positions[F]["ouvert"] -= c.CONTROLE_TRADER + 1
+        bot.controles.clear()
+        surveiller(bot)
+        return F in bot.p.positions
+    assert [controler() for _ in range(4)] == [True] * 4 and bot.p.positions[F]["absences"] == 0
+    soldes[X] = 0
+    assert [controler(), controler()] == [True, False] and "n'a plus ce token" in bot.messages[-1]
+    soldes[X] = 5
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    jouer_comme(bot, monkeypatch, X, tx(**ACHAT))
+    jouer(bot, monkeypatch, tx(1, 10**6, 0))
+    demandes.clear()
+    assert controler() and demandes == [X]              # le premier a vendu, on l'a vu : inutile de lui redemander
 
 
 def test_places_occupees(bot, monkeypatch, capsys):
@@ -528,10 +601,12 @@ def test_positions_de_l_ancienne_version(bot, monkeypatch):
     p = bot.p.positions
     p[M] = p.pop(F)
     p[X] = {**p[M], "reel": True}
-    del p[M]["reel"]                                    # la toute première version ne le notait pas
+    del p[M]["reel"], p[M]["gardes"]                    # la toute première version ne le notait pas
+    p[M]["reste"] = .9
     bot.p.sauver()
     bot.p = c.Portefeuille(bot.p.fichier)
     assert sorted(bot.p.positions) == [F, X] and not bot.p.positions[F]["reel"] and bot.p.positions[X]["reel"]
+    assert bot.p.positions[F]["gardes"] == {W: .9} and "reste" not in bot.p.positions[F]
     jouer(bot, monkeypatch, tx(1, 10**6, 0))
     assert list(bot.p.positions) == [X] and "Vente fictive de XYZ" in bot.messages[-1]
 
@@ -1253,6 +1328,26 @@ def test_trouve_puis_recale(bot):
     assert bot.traders == {W} and bot.p.e["trouves"] == [] and X in bot.wallets()
 
 
+def test_second_wallet_deja_trouve(bot, monkeypatch):
+    """Le bot essayait déjà ce wallet, comme un autre trader : on apprend qu'il est au premier, et il rejoint son essai."""
+    e = bot.p.e
+    e["trouves"] = [dict(wallet=X, nom="X", resultat="+20% par copie, à 11% près (60 coins)", depuis=time.time())]
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {W, X}
+    jouer_comme(bot, monkeypatch, X, tx(**ACHAT))
+    e["selection"]["traders"][0].update(aussi=[X], souple=True)
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {W} and not e["trouves"] and bot.wallets() == {W, X} and bot.p.souple(X)
+    jouer_comme(bot, monkeypatch, X, tx(1, 10**6, 0))   # le coin acheté comme lui est vendu quand même
+    assert not bot.p.positions and list(e["traders"]) == [W]
+    e["traders"][W] = {"copies": 12, "gagnantes": 9, "gain": .1, "parts": 1., "carres": 7.}
+    e["selection"]["traders"][0]["resultat"] = "+20% par copie, à 11% près (100 coins)"
+    assert bot.p.chances(X) == bot.p.chances(W) and .6 < bot.p.chances(W) < c.CHANCE_REEL
+    for prouves in [], [W]:                             # tout juste sous la limite : il faut avoir déjà été approuvé
+        e["annonce"] = [0, [W], prouves]
+        assert bot.p.approuve(W) == bot.p.approuve(X) == bool(prouves)
+
+
 def test_les_meilleurs_places(bot, monkeypatch):
     """Les places vont à ceux qui ont le plus de chances d'être bons. Un trader conseillé qui s'endort laisse la sienne."""
     monkeypatch.setattr(c, "TRADERS_MAX", 2)
@@ -1297,40 +1392,65 @@ def test_trader_silencieux(bot, monkeypatch):
         chaine.ajouter(f"PUB {n}", tx(sol=0, avant=5, apres=5))
     asyncio.run(bot.rattraper(W))
     assert repere["heure"] > vieux + jour and repere["trade"] == vieux
-    assert bot.silencieux() == []                       # on ne connaît pas son compte d'échange
-    fiche["echange"] = "E" * 44
-    assert bot.silencieux() == [(fiche, vieux, {W})]
-    e["reperes"] = {}
-    assert bot.silencieux() == []                       # pas encore suivi : on ne sait rien
+    assert bot.personnes() == []                        # on ne connaît pas son compte d'échange
+    fiche["echange"], bot.p.recales, e["traders"]["P" * 44] = "E" * 44, {"R" * 44}, {
+        "copies": 15, "gagnantes": 0, "gain": -1, "parts": -12., "carres": 10.}
+    assert bot.personnes() == [(fiche, vieux, {W, "R" * 44, "P" * 44})]  # sans les recalés, ni ceux qui font perdre
+    e["reperes"], bot.p.recales = {}, set()
+    assert bot.personnes() == []                        # pas encore suivi : on ne sait rien
     e["reperes"] = {W: repere}
     chaine.ajouter("ACHAT", tx(**ACHAT))
     asyncio.run(bot.rattraper(W))
-    assert repere["trade"] == chaine.txs["ACHAT"]["blockTime"] and bot.silencieux() == []  # le revoilà
+    assert repere["trade"] == chaine.txs["ACHAT"]["blockTime"] == bot.personnes()[0][1]  # le revoilà
     repere["trade"] = vieux
 
-    suite = {**fiche, "wallet": X, "nom": "Suite", "depuis": time.time()}
-    fiches = iter([suite, {**suite, "nom": "Encore"}])  # la recherche le trouve, puis en sait plus sur lui
+    bot.depart = 0
+    asyncio.run(bot.choisir_traders())
+    assert not bot.traders and e["endormis"] == [W]     # quinze jours sans trade : il dort
+    del e["traders"]["P" * 44]
+    (derniere, heure, wallets), = bot.personnes()       # mais on cherche toujours son nouveau wallet
+    assert (derniere, wallets) == (fiche, {W}) and heure == pytest.approx(time.time() - c.SOMMEIL_J * jour, abs=9)
+    e["traders"][W] = {"copies": 12, "gagnantes": 9, "gain": .5, "parts": 5., "carres": 7.}
+    trouves = iter([{**fiche, "wallet": X, "nom": "Suite", "depuis": time.time()},      # le voilà
+                    dict(wallet=M, nom="Un autre", resultat="+9%", depuis=time.time()),
+                    dict(wallet=M, nom="Le même", resultat="+9%", depuis=time.time())])  # on en sait plus sur lui
 
     def tour():
         try:
-            return next(fiches)
+            return next(trouves)
         except StopIteration:
             raise KeyboardInterrupt from None
     bot.chercheur = types.SimpleNamespace(tour=tour, e={"etudies": 1, "espoirs": {}})
+    bot.messages.clear()
     with pytest.raises(KeyboardInterrupt):
         asyncio.run(bot.boucle_recherche())
-    assert [t["nom"] for t in e["trouves"]] == ["Encore"] and bot.silencieux() == []  # la même personne trade encore
-    bot.depart = 0
+    assert fiche["aussi"] == [X] and [t["nom"] for t in e["trouves"]] == ["Le même"]
+    assert bot.personnes()[0][1] == pytest.approx(time.time(), abs=9)
+    assert len(bot.messages) == 1 and "&lt;Toto&gt; a un nouveau wallet" in bot.messages[0]
     asyncio.run(bot.choisir_traders())
-    assert bot.traders == {X} and e["endormis"] == [W]
-    e["trouves"][0]["depuis"] -= 6 * jour
-    e["reperes"][X] = {"signature": "", "heure": time.time(), "trade": time.time() - 5 * jour}
-    (derniere, heure, wallets), = bot.silencieux()      # il se tait à son tour
-    assert (derniere["wallet"], heure, wallets) == (X, e["reperes"][X]["trade"], {W, X})
-    e["traders"][X] = {"copies": c.ESSAI_TRADER, "gagnantes": 0, "gain": -.1, "parts": -9., "carres": 9.}
-    e["trouves"].clear()                                # le second a raté son essai : on en cherche un troisième
-    (derniere, heure, wallets), = bot.silencieux()
-    assert (derniere, wallets) == (fiche, {W, X}) and heure == pytest.approx(time.time() - c.SOMMEIL_J * jour, abs=9)
+    assert W in bot.traders and X in bot.wallets() and not e["endormis"] and bot.p.copies(X)[0] == 12  # l'essai continue
+    assert {"trade", "heure"} <= set(e["reperes"].setdefault(X, {"signature": "", "heure": 1, "trade": 1}))
+    fiche["depuis"] = time.time() - 20 * jour
+    asyncio.run(bot.choisir_traders())
+    assert W not in bot.traders                         # ses deux wallets dorment
+    e["endormis"], e["reperes"][X] = [], {"signature": "", "heure": time.time(), "trade": time.time() - 5 * jour}
+    asyncio.run(bot.choisir_traders())
+    assert W in bot.traders                             # le second suffit à le garder
+    assert bot.personnes() == [(fiche, e["reperes"][X]["trade"], {W, X})]
+
+    avant = dict(fiche)                                 # un wallet abandonné depuis plus d'un mois ne sert plus à rien
+    for jours, attendu in (c.DUREE_MAX_J - 1, [M, X]), (c.DUREE_MAX_J + 1, [M]):
+        e["reperes"][X]["trade"], fiche["aussi"] = time.time() - jours * jour, [X, "Z" * 44]
+        assert bot.p.ajouter({**fiche, "wallet": M}) and fiche["aussi"] == attendu + ["Z" * 44]  # Z : jamais suivi
+    fiche.clear()
+    fiche.update(avant)
+
+    liste = json.loads(c.TRADERS.read_text())           # une nouvelle liste garde les wallets trouvés, sauf un recalé
+    toto = liste["marche"][0]
+    for n, (aussi, recales, attendu) in enumerate((([], [], [X]), ([M], [], [M, X]), ([M], [X], [M]))):
+        c.TRADERS.write_text(json.dumps({**liste, "date": n + 1, "marche": [{**toto, "aussi": aussi}], "recales": recales}))
+        bot.p.sauver()
+        assert c.Portefeuille(bot.p.fichier).e["selection"]["traders"][0]["aussi"] == attendu
     e["reperes"] = {X: {"signature": "", "heure": 5}}   # noté par une version plus ancienne du bot
     bot.p.sauver()
     assert c.Portefeuille(bot.p.fichier).e["reperes"][X]["trade"] == 5

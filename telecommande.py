@@ -250,7 +250,7 @@ class Telecommande:
         for mint in coins:
             async with self.bot.verrou(mint):
                 if mint in self.p.positions:
-                    self.p.positions[mint]["reste"] = 0.0  # comme si le trader avait tout vendu
+                    self.p.positions[mint]["gardes"] = {self.p.positions[mint]["trader"]: 0.0}  # comme s'il avait tout vendu
                     self.p.sauver()
                     await self.bot.suivre_vente(mint, "tu me l'as demandé")
         return not self.coins_reels()

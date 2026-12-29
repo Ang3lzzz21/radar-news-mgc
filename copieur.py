@@ -80,6 +80,10 @@ CAPITAL = reglage("COPIEUR_CAPITAL", 10.0)            # SOL fictifs au départ
 MISE = reglage("COPIEUR_MISE", 0.1)                   # SOL par achat
 POSITIONS_MAX = reglage("COPIEUR_POSITIONS_MAX", 30)
 TRADERS_MAX = reglage("COPIEUR_TRADERS_MAX", 10)       # suivis en même temps, essais compris
+COINS_COPIES = 300       # derniers achats copiés dont on se souvient
+# Secondes. Quand un trader a plusieurs wallets, ceux qui achètent un coin plus tard que ça ne comptent pas à la vente : ils
+# le revendent souvent trop tard aussi. Les compter ferait perdre tout ce qu'on gagne à attendre les plus rapides.
+RAPIDE = 30
 SOUPLES_MAX = 5          # dont tant de « souples » au plus : ils achètent les mêmes coins, et perdent ou s'arrêtent ensemble
 LIQUIDITE_MIN = reglage("COPIEUR_LIQUIDITE_SOL", 40.0)  # SOL ; un coin qui vient de naître en a 30
 CAP_MAX = reglage("COPIEUR_CAP_MAX", 100_000.0)      # USD : au-delà, même les bons traders ne gagnent plus rien
@@ -602,6 +606,7 @@ class Portefeuille:
         # Chaque mode a ses traders, car leur retard n'est pas le même. Une liste plus récente que
         # la dernière recherche la remplace.
         self.e.setdefault("trouves", [])  # traders trouvés par le bot, à l'essai ou en attente d'une place
+        self.e.setdefault("deja", {})     # {coin et trader : wallet dont l'achat a été copié}, pour les derniers coins
         self.e.setdefault("reel", {
             "etat": "eteint",    # eteint, attente (d'un dépôt), pret, actif ou pause
             "lamports": 0,       # solde du wallet d'après nos propres transactions
@@ -612,6 +617,7 @@ class Portefeuille:
         for cle, p in list(self.positions.items()):  # notés par une version plus ancienne du bot
             p.setdefault("reel", False)
             p.setdefault("mise", MISE)
+            p.setdefault("gardes", {p["trader"]: p.pop("reste", 1.0)})
             if not p["reel"] and cle == jeton(cle):
                 self.positions[f"{cle}:{p['trader']}"] = self.positions.pop(cle)
         for s in [*self.e["traders"].values(), *self.e["reel"]["traders"].values()]:
@@ -623,9 +629,14 @@ class Portefeuille:
             avant = sum(x["gain"] for x in [*self.e["traders"].values(), *self.positions.values()])  # comme une vente
             self.e["ventes"] = [[time.time(), avant, False]] if avant else []
         liste = json.loads(TRADERS.read_text(encoding="utf-8"))
-        if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
-            self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]}, endormis=[])
         self.recales = {*liste.get("recales", [])}  # trouvés par le bot, puis écartés par une vérification plus poussée
+        if self.e.get("mode") != mode or liste["date"] > self.e["selection"]["date"]:
+            # Les nouveaux wallets que le bot a trouvés à un trader lui restent.
+            connus = {t["wallet"]: t["aussi"] for t in self.e.get("selection", {}).get("traders", []) if t.get("aussi")}
+            for t in liste[mode]:
+                if aussi := {*t.get("aussi", ()), *connus.get(t["wallet"], ())} - self.recales:
+                    t["aussi"] = sorted(aussi)
+            self.e.update(mode=mode, selection={"date": liste["date"], "traders": liste[mode]}, endormis=[])
 
     def sauver(self):
         self.fichier.parent.mkdir(exist_ok=True)
@@ -639,9 +650,22 @@ class Portefeuille:
         ne dépend pas des coins que les autres ont achetés avant lui, et ne bloque jamais un vrai achat."""
         return self.e["positions"]
 
+    def fiche(self, wallet):
+        """Ce qu'on sait du trader à qui est ce wallet. Il en a parfois plusieurs : les autres sont dans `aussi`."""
+        return next((t for t in self.e["selection"]["traders"] + self.e["trouves"]
+                     if wallet == t["wallet"] or wallet in t.get("aussi", ())), {"wallet": wallet, "nom": court(wallet)})
+
+    def qui(self, wallet):
+        """Le wallet sous lequel ce trader est connu : son essai compte tous les autres."""
+        return self.fiche(wallet)["wallet"]
+
+    def ses_wallets(self, wallet):
+        fiche = self.fiche(wallet)
+        return {fiche["wallet"], *fiche.get("aussi", ())}
+
     def tenues(self, mint, wallet):
         """Celles que l'on doit à ce trader, pour ce coin."""
-        return [cle for cle, p in self.positions.items() if jeton(cle) == mint and p["trader"] == wallet]
+        return [cle for cle, p in self.positions.items() if jeton(cle) == mint and self.qui(p["trader"]) == self.qui(wallet)]
 
     def nouveau_jour(self):
         if self.e["jour"] == jour():
@@ -661,6 +685,8 @@ class Portefeuille:
     def refus_achat(self, mint, wallet, reel=False):
         if self.tenues(mint, wallet) or reel and mint in self.positions:
             return "déjà en portefeuille"
+        if self.e["deja"].get(f"{mint}:{self.qui(wallet)}", wallet) != wallet:
+            return "déjà copié, avec un autre de ses wallets"
         if sum(p["reel"] == reel for p in self.positions.values()) >= POSITIONS_MAX:
             return "trop de positions ouvertes"
         libre, total = self.argent_reel() if reel else (self.e["solde"], 0)
@@ -682,9 +708,10 @@ class Portefeuille:
             "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
             "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
             "offre": offre,
-            "reste": 1.0,    # part que le trader garde depuis notre dernière vente
+            "gardes": {trader: 1.0},  # part que chacun de ses wallets garde depuis notre dernière vente
             "echecs": 0,     # cotations « aucune route » de suite
             "absences": 0}   # contrôles de suite où le trader n'a plus le token
+        self.e["deja"] = dict([*self.e["deja"].items(), (f"{mint}:{self.qui(trader)}", trader)][-COINS_COPIES:])
         self.e["mouvement"] = True
         self.sauver()
 
@@ -704,7 +731,7 @@ class Portefeuille:
         self.e["ventes"] = [v for v in self.e["ventes"] if v[0] > time.time() - PERIODES[-1][1] * 86400] + [
             [time.time(), gain, p["reel"]]]
         if p["quantite"] <= 0:
-            s = compte["traders"].setdefault(p["trader"], {
+            s = compte["traders"].setdefault(self.qui(p["trader"]), {
                 "copies": 0, "gagnantes": 0, "gain": 0.0, "parts": 0.0, "carres": 0.0})
             s["copies"] += 1
             s["gagnantes"] += p["gain"] > 0
@@ -718,14 +745,13 @@ class Portefeuille:
 
     def copies(self, wallet):
         """Ses copies, fictives et vraies : leur nombre, la somme de leurs gains (en mises) et celle de leurs carrés."""
-        comptes = [compte["traders"].get(wallet, {}) for compte in (self.e, self.e["reel"])]
+        comptes = [compte["traders"].get(self.qui(wallet), {}) for compte in (self.e, self.e["reel"])]
         return [sum(s.get(cle, 0) for s in comptes) for cle in ("copies", "parts", "carres")]
 
     def chances(self, wallet):
         """Chances qu'il soit vraiment bon, d'après son passé, étudié avant de le suivre, et ses copies."""
-        passe = next((t["resultat"] for t in self.e["selection"]["traders"] + self.e["trouves"]
-                      if t["wallet"] == wallet), "")
-        return min(CHANCE_MAX, chances(*map(sum, zip(lire_resultat(passe), self.copies(wallet)))))
+        passe = lire_resultat(self.fiche(wallet).get("resultat", ""))
+        return min(CHANCE_MAX, chances(*map(sum, zip(passe, self.copies(wallet)))))
 
     def ecartes(self):
         """Ceux qui n'ont presque plus de chances d'être bons, ou dont les vraies copies perdent."""
@@ -737,25 +763,39 @@ class Portefeuille:
 
     def approuve(self, wallet):
         """Assez sûr pour du vrai argent : étudié à fond, ou son essai confirme ce que son passé laissait espérer."""
-        if any(t["wallet"] == wallet and t.get("verifie") for t in self.e["selection"]["traders"]):
+        fiche = self.fiche(wallet)
+        if fiche.get("verifie"):
             return True
         # Une fois approuvé, il le reste tant que ses chances ne baissent pas trop : sinon, le bot changerait sans
         # cesse d'avis.
-        deja = any(wallet in prouves for prouves in (self.e.get("annonce") or [])[2:])
+        deja = any(fiche["wallet"] in prouves for prouves in (self.e.get("annonce") or [])[2:])
         copies, somme, _ = self.copies(wallet)
         return copies >= COPIES_REEL and somme > 0 and self.chances(wallet) >= CHANCE_REEL * (0.7 if deja else 1)
 
     def souple(self, wallet):
-        return any(t["wallet"] == wallet and t.get("souple")
-                   for t in self.e["selection"]["traders"] + self.e["trouves"])
+        return bool(self.fiche(wallet).get("souple"))
 
     def fiches(self):
         """Les traders conseillés, puis ceux que le bot essaie."""
         return self.e["selection"]["traders"] + [t for t in self.e["trouves"] if t.get("essai")]
 
     def nom(self, wallet):
-        return next((t["nom"] for t in self.e["selection"]["traders"] + self.e["trouves"] if t["wallet"] == wallet),
-                    court(wallet))
+        return self.fiche(wallet)["nom"]
+
+    def ajouter(self, fiche):
+        """Un trader trouvé par la recherche, ou un nouveau wallet d'un trader déjà connu, dont l'essai continue. Vrai si
+        c'est un nouveau wallet."""
+        connu = next((t for t in self.e["selection"]["traders"] + self.e["trouves"]
+                      if fiche.get("echange") and t.get("echange") == fiche["echange"]), None)
+        if connu:
+            vieux = time.time() - DUREE_MAX_J * 86400  # abandonnés depuis si longtemps, ses anciens wallets ne servent plus
+            aussi = {w for w in connu.get("aussi", ()) if self.e["reperes"].get(w, {}).get("trade", vieux) >= vieux}
+            connu.update(aussi=sorted({*aussi, fiche["wallet"]}), depuis=time.time())
+            self.e["endormis"] = [w for w in self.e.get("endormis", []) if w != connu["wallet"]]
+        else:
+            self.e["trouves"] = [t for t in self.e["trouves"] if t["wallet"] != fiche["wallet"]] + [fiche]
+        self.sauver()
+        return bool(connu)
 
     def bilan(self, valeurs, reel=False, sol=0):
         """`valeurs` : SOL qu'on recevrait en vendant chaque position maintenant. `sol` : dollars pour un SOL."""
@@ -890,8 +930,9 @@ class Copieur:
             return False
 
     def wallets(self):
-        """Les meilleurs traders, plus ceux dont on tient encore une position."""
-        return self.traders | {p["trader"] for p in self.p.positions.values()}
+        """Tous ceux des traders suivis, plus ceux dont on tient encore une position."""
+        return {w for t in self.traders for w in self.p.ses_wallets(t)} | {
+            w for p in self.p.positions.values() for w in p["gardes"]}
 
     def retenir(self, cle, resultat):
         self.vues[cle] = resultat
@@ -941,7 +982,7 @@ class Copieur:
                 await self.copier_vente(wallet, ordre)
             elif not await self.copier_achat(wallet, ordre, tx.get("blockTime") or 0, bloc < dernier):
                 return ""
-            elif self.chercheur and wallet in self.traders:
+            elif self.chercheur and self.p.qui(wallet) in self.traders:
                 self.chercheur.noter_achat(wallet, ordre["mint"], signature, self.p.souple(wallet))
             repere = self.repere(wallet)
             repere.update(bloc=max(bloc, dernier), faits=[*repere.get("faits", []), signature][-100:],
@@ -955,19 +996,23 @@ class Copieur:
         `trade` : l'heure de son dernier trade. Un wallet reçoit aussi des publicités, même s'il ne sert plus."""
         return self.p.e["reperes"].setdefault(wallet, {"signature": "", "heure": time.time(), "trade": time.time()})
 
-    def silencieux(self):
-        """Ceux qui ne tradent plus, et dont on connaît le compte d'échange : (fiche, heure du dernier trade, wallets).
-        Une même personne peut en avoir plusieurs : elle se tait quand ils se taisent tous."""
-        e, personnes = self.p.e, {}
+    def dernier_trade(self, wallet):
+        """L'heure du dernier trade de ce trader, avec n'importe lequel de ses wallets."""
+        return max(self.p.e["reperes"].get(w, {}).get("trade", 0) for w in self.p.ses_wallets(wallet))
+
+    def personnes(self):
+        """Ceux dont on connaît le compte d'échange : [(fiche, heure du dernier trade, wallets connus ou écartés)].
+        Une même personne peut avoir plusieurs fiches : elle se tait quand elles se taisent toutes."""
+        e, personnes, ecartes = self.p.e, {}, self.p.ecartes() | self.p.recales
         for t in e["selection"]["traders"] + e["trouves"]:
             if t.get("echange"):
                 # On ne suit plus celui qui dort, mais on cherche toujours : la personne peut revenir bien plus tard.
-                heure = max(t.get("depuis", 0), e["reperes"].get(t["wallet"], {}).get("trade", 0),
+                heure = max(t.get("depuis", 0), self.dernier_trade(t["wallet"]),
                             time.time() - SOMMEIL_J * 86400 if t["wallet"] in e.get("endormis", []) else 0)
                 personnes.setdefault(t["echange"], []).append((heure, t))
-        derniers = [(*max(p, key=lambda x: x[0]), {t["wallet"] for _, t in p}) for p in personnes.values()]
-        return [(t, heure, wallets | self.p.ecartes()) for heure, t, wallets in derniers
-                if 0 < heure < time.time() - chercheur.SILENCE_J * 86400]
+        derniers = [(*max(p, key=lambda x: x[0]), {w for _, t in p for w in self.p.ses_wallets(t["wallet"])})
+                    for p in personnes.values()]
+        return [(t, heure, wallets | ecartes) for heure, t, wallets in derniers if heure]  # sinon, pas encore suivi
 
     def avancer(self, wallet, liste):
         """Toutes les transactions de `liste` (la plus récente d'abord) sont réglées, et celles d'avant aussi."""
@@ -1101,9 +1146,14 @@ class Copieur:
         """Faux si une panne empêche de décider : il faudra réessayer.
         `tardif` : on connaît déjà un trade plus récent de ce wallet, peut-être la revente."""
         mint = ordre["mint"]
-        if wallet not in self.traders:
+        if self.p.qui(wallet) not in self.traders:
             return True
         async with self.verrou(mint):
+            for cle in self.p.tenues(mint, wallet):
+                p = self.p.positions[cle]
+                # On le tient grâce à un autre de ses wallets : à la vente, on regardera les deux.
+                if any(p["gardes"].values()) and heure - p["ouvert"] <= RAPIDE:
+                    p["gardes"].setdefault(wallet, 1.0)
             reel = self.en_reel(wallet)
             retard = time.time() - heure
             raison = self.p.refus_achat(mint, wallet, reel)
@@ -1190,17 +1240,22 @@ class Copieur:
         mint = ordre["mint"]
         async with self.verrou(mint):
             for cle in self.p.tenues(mint, wallet):
-                self.p.positions[cle]["reste"] *= 1 - ordre["part"]
-                self.p.sauver()
-                await self.suivre_vente(cle, raison)
+                gardes = self.p.positions[cle]["gardes"]
+                if wallet in gardes:
+                    gardes[wallet] *= 1 - ordre["part"]
+                    self.p.sauver()
+                    await self.suivre_vente(cle, raison)
 
     # Les méthodes ci-dessous, jusqu'à surveiller_position, supposent que le verrou du token est déjà pris.
 
     async def suivre_vente(self, cle, raison="le trader vend"):
-        """Vend la même part que le trader. En cas d'échec, la surveillance réessaie."""
+        """Vend la même part que le trader. En cas d'échec, la surveillance réessaie.
+        S'il a plusieurs wallets, on fait comme celui qui garde le plus, sans compter ceux qui ont acheté trop tard : sur
+        122 coins, cela a rapporté 7 % de plus par coin (à 5 % près) que suivre celui qui avait acheté le premier."""
         p = self.p.positions[cle]
-        if 1 - p["reste"] >= VENTE_MIN and await self._vendre(cle, 1 - p["reste"], raison):
-            p["reste"] = 1.0  # sans effet si tout est vendu : la position n'existe plus
+        garde = max(p["gardes"].values())
+        if 1 - garde >= VENTE_MIN and await self._vendre(cle, 1 - garde, raison) and garde:
+            p["gardes"] = {w: g / garde for w, g in p["gardes"].items()}  # sans effet si tout est vendu
             self.p.sauver()
 
     async def _vendre(self, cle, part, raison):
@@ -1389,10 +1444,13 @@ class Copieur:
             return False
         self.controles[cle] = time.time()
         try:
-            solde = await asyncio.to_thread(solde_token, p["trader"], jeton(cle))
+            for w in [w for w, garde in p["gardes"].items() if garde]:
+                if await asyncio.to_thread(solde_token, w, jeton(cle)):
+                    p["absences"] = 0
+                    return False
         except ErreurApi:
             return False
-        p["absences"] = 0 if solde else p["absences"] + 1
+        p["absences"] += 1
         return p["absences"] >= 2  # deux fois : un serveur en retard peut répondre zéro
 
     async def surveiller_position(self, cle):
@@ -1486,18 +1544,18 @@ class Copieur:
         conseilles = {t["wallet"] for t in e["selection"]["traders"]}
         ecartes = self.p.ecartes()
 
-        def dort(w, depuis=0):
+        def dort(w):
             """Plus un seul trade depuis longtemps. Au démarrage, on l'ignore encore : il a pu trader pendant l'arrêt."""
-            dernier = max(depuis, e["reperes"].get(w, {}).get("trade", 0))
+            dernier = max(self.p.fiche(w).get("depuis", 0), self.dernier_trade(w))
             return bool(dernier) and time.time() - self.depart > 3600 and time.time() - dernier > SOMMEIL_J * 86400
 
         def garde(t):
             w = t["wallet"]
-            if w in ecartes | conseilles | self.p.recales:
+            if w in ecartes | conseilles | self.p.recales or self.p.qui(w) != w:  # ou c'est un trader conseillé
                 return False
             if t.get("essai") and self.p.copies(w)[0] < ESSAI_COPIES and time.time() - t["depuis"] > ESSAI_J * 86400:
                 return False
-            return not dort(w, t["depuis"])
+            return not dort(w)
 
         e["trouves"] = [t for t in e["trouves"] if garde(t)]
         e["endormis"] = sorted(w for w in conseilles if w in e.get("endormis", []) or dort(w))
@@ -1546,9 +1604,10 @@ class Copieur:
         """« 🧪 Toto : 56% (3 copies) », avec un lien vers ses trades."""
         if wallet not in {t["wallet"] for t in self.p.fiches()}:
             return f"• <code>{wallet}</code> (ajouté par toi, non vérifié)"
-        copies = self.p.copies(wallet)[0]
+        copies, wallets = self.p.copies(wallet)[0], len(self.p.ses_wallets(wallet))
         icone = "🧪" if not self.p.approuve(wallet) else "💰" if self.p.e["reel"]["etat"] == "actif" else "✅"
-        return (f'{icone} <a href="https://solscan.io/account/{wallet}">{radar.esc(self.p.nom(wallet))}</a> : '
+        return (f'{icone} <a href="https://solscan.io/account/{wallet}">{radar.esc(self.p.nom(wallet))}</a>'
+                f"{f' ({wallets} wallets)' if wallets > 1 else ''} : "
                 f"{self.p.chances(wallet):.0%} ({copies} copie{'s' * (copies > 1)})")
 
     def annonce_traders(self):
@@ -1582,9 +1641,9 @@ class Copieur:
                 print(f"Recherche en pause : {e}", flush=True)
                 await asyncio.sleep(300)
                 continue
-            if fiche:  # essayé dès qu'une place se libère
-                self.p.e["trouves"] = [t for t in self.p.e["trouves"] if t["wallet"] != fiche["wallet"]] + [fiche]
-                self.p.sauver()
+            if fiche and self.p.ajouter(fiche):  # sinon, il sera essayé dès qu'une place se libère
+                await self.dire(f"🔄 <b>{radar.esc(self.p.nom(fiche['wallet']))} a un nouveau wallet.</b> Je le copie aussi, "
+                                "et son essai garde toutes ses copies.", silence=True)
 
     async def boucle_traders(self):
         while True:
@@ -1730,8 +1789,9 @@ class Copieur:
             self.wallet = await asyncio.to_thread(argent.Wallet, CLE)
         self.chercheur = chercheur.Chercheur(
             ETAT.with_name("recherche.json"), occupe=lambda: self.ordres or time.time() < self.priorite,
-            silencieux=self.silencieux,
-            suivis=lambda: self.traders | {t["wallet"] for t in self.p.e["selection"]["traders"] + self.p.e["trouves"]})
+            personnes=self.personnes,
+            suivis=lambda: {w for t in [*self.traders, *(t["wallet"] for t in self.p.e["selection"]["traders"]
+                                                         + self.p.e["trouves"])] for w in self.p.ses_wallets(t)})
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (
             self.boucle_traders, self.boucle_veille, self.boucle_avis, self.boucle_positions,
