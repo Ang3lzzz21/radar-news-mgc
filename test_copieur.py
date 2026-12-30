@@ -252,6 +252,8 @@ def test_trades_du_bloc(monkeypatch):
         demandes.clear()
         assert c.lire_transaction("b2") == c.LUES["b2"] and not demandes
         assert c.lire_transaction("c3", 5) == c.LUES["c3"] and demandes == ["getTransaction", "getBlock"]
+    reponse["result"]["transactions"] = [transaction(f"t{n}", achat) for n in range(120)]
+    assert len(c.trades_du_bloc(5, W)) == 120 and len(c.LUES) == 100                 # le serveur a peu de mémoire
 
     # Solana refuse aussi le bloc : on ne le redemande pas avant dix secondes, et la transaction, de moins en moins souvent.
     refusees.append("getBlock")
@@ -758,6 +760,260 @@ def test_vendu_avant_sa_chute(bot, monkeypatch):
         assert (F in bot.p.positions) is not souple
         jouer(bot, monkeypatch, tx(1, 10**6, 0))
     assert "Raison : le coin vaut 280 SOL" in bot.messages[-1]
+
+
+def test_equipe(monkeypatch):
+    """Ceux qui ont lancé un coin : ils en ont pris au moins 5 % dans les tout premiers blocs, et ils ont signé."""
+    def solde(i, qui, n, mint=M):
+        return {"accountIndex": i, "mint": mint, "owner": qui, "uiTokenAmount": {"amount": str(n)}}
+
+    def trade(n, *soldes, err=None):
+        comptes = [("gros", True), ("compte gros", False), ("reserve", False), ("petit", True), ("compte petit", False),
+                   ("autre compte", False)]
+        return {"transaction": {"signatures": [f"s{n}"], "accountKeys": [
+            {"pubkey": x, "signer": signe} for x, signe in comptes]}, "meta": {"err": err, "postTokenBalances": list(soldes)}}
+    naissance = [trade(1, solde(2, "reserve", 1000)), trade(2, solde(1, "gros", 300), solde(2, "reserve", 700)),
+                 trade(3, solde(4, "petit", 49), solde(5, "gros", 900, mint=X)), trade(4, solde(4, "petit", 800), err={"x": 1}),
+                 trade(5, solde(1, "gros", 550), solde(2, "reserve", 401))]
+    blocs, pages, demandes, pauses = {70: naissance}, [], [], []
+
+    def rpc(methode, mint, options, patience):
+        demandes.append(options.get("before"))
+        return pages[len(demandes) - 1]
+
+    def bloc(url, lire, corps, **k):
+        demandes.append(corps["params"][0])
+        return lire(json.dumps({"result": {"blockTime": 1, "transactions": blocs[corps["params"][0]]}}).encode())
+
+    def qui(offre, *liste):
+        pages[:], demandes[:], pauses[:] = liste, [], []
+        return c.equipe(M, offre)
+    monkeypatch.setattr(c, "rpc", rpc)
+    monkeypatch.setattr(c, "http_json", bloc)
+    monkeypatch.setattr(c.time, "sleep", pauses.append)
+    monkeypatch.setattr(c, "LUES", c.OrderedDict())
+
+    def signatures(*slots, err=None):
+        return [{"slot": n, "signature": f"b{n}", "err": err} for n in slots]
+    debut = signatures(200, 73, 70, 70) + signatures(60, err={"x": 1})                       # une création ratée ne compte pas
+    assert qui(1000, debut) == (70, ["compte gros"]) and demandes == [None, 70] and not pauses                # 49 : trop peu
+    assert qui(980, debut)[1] == ["compte gros", "compte petit"] and not c.LUES
+    foule = signatures(*[300] * 1000)
+    assert qui(1000, foule, foule, debut)[1] == ["compte gros"]                              # on remonte, sans se presser
+    assert demandes == [None, "b300", "b300", 70] and pauses == [2, 2]
+    assert qui(1000, *[foule] * c.NAISSANCE_MAX) == (0, []) and len(demandes) == c.NAISSANCE_MAX
+    with pytest.raises(c.ErreurApi, match="introuvable"):
+        qui(1000, signatures(60, err={"x": 1}))
+    # Coin né le 26 décembre : l'équipe n'achète que deux blocs plus tard, et un robot s'est glissé avant elle.
+    blocs = {70: naissance[:1], 71: [trade(6, solde(4, "petit", 220))], 72: [trade(7, solde(1, "gros", 370))],
+             75: [trade(8, solde(4, "petit", 0))]}
+    assert qui(1000, signatures(75, 72, 71, 70)) == (72, ["compte petit", "compte gros"])
+    assert demandes == [None, 70, 71, 72] and pauses == [3, 3]
+    blocs[72], blocs[80] = [trade(7, solde(1, "gros", 60))], []
+    assert qui(1000, signatures(81, 80, 75, 72, 71, 70)) == (80, ["compte gros"])
+    assert demandes == [None, 70, 71, 72, 75, 80]                                            # deux secondes, pas plus
+    blocs = {70: naissance[:1]}
+    assert qui(1000, signatures(70)) == (70, [])                                             # personne : ce n'est pas l'équipe
+
+
+def test_part_gardee(monkeypatch):
+    """Ce que l'équipe garde encore. Fermé, son compte est vide ; un serveur trop en retard n'a pas le droit de répondre."""
+    def rpc(methode, comptes, options, patience):
+        assert (methode, comptes, options["minContextSlot"]) == ("getMultipleAccounts", ["a", "b", "ferme"], 70)
+        assert options["dataSlice"] == {"offset": 64, "length": 8}                 # le solde d'un compte de tokens
+        return {"value": [{"data": [c.base64.b64encode(n.to_bytes(8, "little")).decode(), "base64"]} for n in (300, 200)] + [None]}
+    monkeypatch.setattr(c, "rpc", rpc)
+    assert c.part_gardee(70, ["a", "b", "ferme"], 1000) == .5
+
+
+@pytest.fixture
+def lance(bot, monkeypatch):
+    """Un coin de 125 SOL, acheté il y a deux minutes comme un trader « souple ». `reste` : ce que l'équipe en garde."""
+    monkeypatch.setattr(c, "infos_token", lambda m: {**BON, "circSupply": 125, "decimals": 6})
+    bot.p.e["selection"]["traders"][0]["souple"] = True
+    bot.demandes, bot.reste, bot.gros = [], .5, ["gros"]
+
+    def equipe(mint, offre):
+        bot.demandes.append((mint, offre))
+        if bot.gros is None:
+            raise c.ErreurApi("refusé")
+        return 70, bot.gros
+
+    def part_gardee(bloc, comptes, offre):
+        bot.demandes.append((bloc, comptes, offre))
+        if bot.reste is None:
+            raise c.ErreurApi("refusé")
+        return bot.reste
+    monkeypatch.setattr(c, "equipe", equipe)
+    monkeypatch.setattr(c, "part_gardee", part_gardee)
+    jouer(bot, monkeypatch, tx(**ACHAT))
+    surveiller(bot)
+    assert not bot.demandes                                       # la première minute, Solana sert à voir les trades
+    bot.p.positions[F]["ouvert"] -= 120
+    bot.messages.clear()
+    return bot
+
+
+def test_deuxieme_achat(lance, monkeypatch):
+    """Quand l'équipe qui a lancé le coin n'en a presque plus, on en rachète, trois fois plus. Une seule fois."""
+    p, avant = lance.p.positions[F], lance.p.e["solde"]
+    surveiller(lance)
+    assert p["equipe"] == [70, ["gros"]] and lance.demandes == [(M, 125 * 10**6)]
+    surveiller(lance)
+    lance.reste = .10
+    surveiller(lance)
+    assert lance.demandes[1:] == [(70, ["gros"], 125 * 10**6)] * 2 and not p.get("partie")     # elle en a encore
+    lance.reste, lance.prix = .09, 1100.0
+    surveiller(lance)
+    assert p["partie"] and not lance.messages and p["cout"] == pytest.approx(.101)   # d'abord, un nouveau prix
+    relu = c.Portefeuille(lance.p.fichier).positions[F]
+    assert (relu["partie"], relu["equipe"]) == (True, [70, ["gros"]])                # même si le bot redémarre
+    surveiller(lance)
+    assert "Deuxième achat fictif de XYZ</b> : 0.3 SOL (30 $)" in lance.messages[0] and not lance.sonneries
+    assert "Prix : +9%" in lance.messages[0]                                        # frais compris
+    assert lance.p.e["solde"] == pytest.approx(avant - .301) and p["mise"] == p["cout"] == pytest.approx(.402)
+    assert p["quantite"] == pytest.approx(99_000 + 270_000, abs=2) and p["equipe"] is False and p["gain"] == 0
+    for _ in range(3):
+        surveiller(lance)
+    assert len(lance.messages) == 1 and len(lance.demandes) == 4                    # ni troisième achat, ni question de plus
+    lance.prix = 1500.0
+    jouer(lance, monkeypatch, tx(1, 10**6, 0))
+    assert not lance.p.positions and "Vente fictive" in lance.messages[1]
+    copies, parts, _ = lance.p.copies(W)
+    assert copies == 1 and parts == pytest.approx((.369 * 1.5 * .99 - .001) / .402 - 1, abs=1e-4)  # par SOL mis en tout
+
+
+def test_deuxieme_achat_refuse(lance, monkeypatch):
+    """Pas de deuxième achat si le coin s'effondre, s'il vaut déjà trop, si une vente attend, ou si l'argent manque."""
+    p = lance.p.positions[F]
+    depart = {**p, "equipe": [70, ["gros"]], "partie": True, "haut": 125, "gardes": {W: 1.0}}
+
+    def pret(prix=1000.0, **quoi):
+        """L'équipe est partie : il ne reste qu'à racheter. Est-ce qu'il le fait ?"""
+        p.update({**depart, **quoi})
+        lance.prix = prix
+        surveiller(lance)
+        return p["cout"] > .2
+    assert not pret(690.0) and p["equipe"] is False               # 125 SOL au plus haut, 87 maintenant : il s'effondre
+    lance.prix = 1000.0
+    surveiller(lance)
+    assert p["cout"] < .2                                         # et même s'il remonte
+    assert not pret(haut=183) and p["equipe"] is False            # il valait bien plus avant
+    assert not pret(690.0, haut=None) and p["equipe"] is False    # tombé dès la première minute, sans qu'on ait vu plus haut
+    assert pret(haut=170) and pret(890.0)
+    assert not pret(1590.0) and p["equipe"] and p["haut"] == pytest.approx(201.3, abs=.1)      # il vaut déjà 201 SOL
+    lance.prix = 1570.0
+    surveiller(lance)
+    assert p["cout"] > .2                                         # redescendu un peu : 199 SOL
+    assert not pret(offre=0)                                      # ce n'est pas un trader « souple »
+    monkeypatch.setattr(lance, "_vendre", lambda *a: asyncio.sleep(0))
+    assert not pret(gardes={W: .7}) and p["equipe"]               # il a vendu, mais notre vente ne passe pas
+    assert pret(gardes={W: .8, X: .2})                            # il a vendu un peu, mais on ne vend pas encore
+    with monkeypatch.context() as m:
+        m.setattr(lance, "_trader_parti", lambda cle: asyncio.sleep(0, True))
+        assert not pret() and p["equipe"]                         # il n'a plus rien, mais notre vente ne passe pas
+    lance.p.e["solde"] = .3
+    assert not pret() and p["equipe"]                             # pas assez d'argent
+    lance.p.e["solde"] = .302
+    monkeypatch.setattr(lance, "devis_achat", lambda *a: (int(3e8 / 1180), None))
+    assert not pret() and p["equipe"]                             # le prix vient de prendre 16 %
+    monkeypatch.setattr(lance, "devis_achat", lambda *a: (int(3e8 / 1130), None))
+    assert pret()
+    lance.p.e["solde"] = .302
+
+    def devis(*a):                                                # un autre achat passe pendant ce temps
+        lance.p.e["solde"] = .2
+        return int(3e8 / 1000), None
+    monkeypatch.setattr(lance, "devis_achat", devis)
+    assert not pret() and p["equipe"] and lance.p.e["solde"] == .2
+
+
+def test_vente_pendant_les_questions(lance, monkeypatch):
+    """Le trader vend pendant que le bot interroge Solana sur l'équipe : la vente n'attend pas, et on ne rachète pas."""
+    questions = []
+
+    def lente(nom, reponse):
+        def f(*a):
+            questions.append(nom)
+            time.sleep(.3)
+            return reponse
+        monkeypatch.setattr(c, nom, f)
+    monkeypatch.setattr(c, "lire_transaction", lambda s, bloc: tx(1, 10**6, 0))
+
+    async def ensemble():
+        tour, debut = asyncio.create_task(lance.surveiller_position(F)), time.time()
+        while not questions:
+            await asyncio.sleep(.01)
+        await lance.sur_signature(W, f"vente {time.time()}")
+        vendu = time.time() - debut
+        await tour
+        return vendu
+    p = lance.p.positions[F]
+    for nom, reponse, etat in ("equipe", (70, ["gros"]), {}), ("part_gardee", .01, {"equipe": [70, ["gros"]]}):
+        lente(nom, reponse)
+        lance.p.positions[F] = {**p, "gardes": {W: 1.0}, **etat}
+        questions.clear()
+        assert asyncio.run(ensemble()) < .25 and questions == [nom] and not lance.p.positions
+    assert not c.Portefeuille(lance.p.fichier).positions and "Deuxième" not in "".join(lance.messages)
+
+
+def test_vente_pendant_le_deuxieme_achat(lance, monkeypatch):
+    """Le trader vend au moment même du deuxième achat : la vente attend sa fin, et tout est revendu. Rien n'est oublié."""
+    devis, demandes, solde = lance.devis_achat, [], lance.p.e["solde"]
+    lance.p.positions[F].update({"equipe": [70, ["gros"]], "partie": True})
+
+    def lent(*a):
+        demandes.append(a)
+        time.sleep(.2)
+        return devis(*a)
+    monkeypatch.setattr(lance, "devis_achat", lent)
+    monkeypatch.setattr(c, "lire_transaction", lambda s, bloc: tx(1, 10**6, 0))
+
+    async def ensemble():
+        tour = asyncio.create_task(lance.surveiller_position(F))
+        while not demandes:
+            await asyncio.sleep(.01)
+        await lance.sur_signature(W, f"vente {time.time()}")
+        await tour
+        await asyncio.sleep(0)
+    asyncio.run(ensemble())
+    assert not lance.p.positions and [("Deuxième achat" in m, "Vente fictive" in m) for m in lance.messages] == [
+        (True, False), (False, True)]
+    assert lance.p.copies(W)[0] == 1 and lance.p.e["solde"] - solde == pytest.approx(.396 * .99 - .001 - .301)
+
+
+def test_vendu_juste_avant_le_deuxieme_achat(lance):
+    """Une vente est en cours quand le bot veut racheter : il attend sa fin, puis renonce."""
+    p = lance.p.positions[F]
+    p.update({"equipe": [70, ["gros"]], "partie": True})
+
+    async def ensemble():
+        async with lance.verrou(M):
+            tour = asyncio.create_task(lance.renforcer(F, 125))
+            await asyncio.sleep(.01)
+            lance._solder(F, p["quantite"], .1, "le trader vend")
+        await tour
+        await asyncio.sleep(0)
+    asyncio.run(ensemble())
+    assert not lance.p.positions and "Deuxième" not in "".join(lance.messages)
+
+
+def test_equipe_inconnue(lance, capsys):
+    """Solana refuse de dire qui a lancé le coin, ou ce qu'il en reste : on redemande. Personne ne l'a lancé en gros : rien."""
+    p, lance.gros = lance.p.positions[F], None
+    surveiller(lance)
+    assert p["equipe"] is None and "à refaire" in capsys.readouterr().out
+    lance.gros, lance.reste = ["gros"], None
+    surveiller(lance)
+    surveiller(lance)
+    assert p["equipe"] == [70, ["gros"]] and not p.get("partie") and "à refaire" in capsys.readouterr().out
+    p["equipe"], lance.gros = None, []
+    surveiller(lance)
+    surveiller(lance)
+    assert p["equipe"] is False and len(lance.demandes) == 4 and not lance.messages
+    del p["equipe"]                                               # acheté par une version plus ancienne du bot
+    surveiller(lance)
+    assert p["equipe"] is False
 
 
 def test_entourage(bot, monkeypatch):

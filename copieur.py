@@ -13,6 +13,7 @@ marche tourne sans arrêt ; passage fait un seul tour, pour une tâche planifié
 cle affiche la clé du wallet créé par le bot, pour en garder une copie.
 """
 import asyncio
+import base64
 import html
 import http.client
 import io
@@ -91,9 +92,17 @@ CAP_SOUPLE = 200         # SOL : la limite pour les « souples ». Leurs coins d
                          # plus on gagne (+25 % sur 407 copies en dessous, −10 % sur 79 au-dessus)
 CIBLE_SOUPLE = 280       # SOL : à cette valeur, on les revend sans attendre le trader. En décembre, dix sur dix-sept ont
                          # plafonné entre 300 et 351 : attendre rapporte peu, et ils s'effondrent sans prévenir
-DEMI_SOUPLE = 130        # SOL : au-dessus, on y met deux fois moins de vrai argent. Revendus à 280, ils ont rapporté 63 % en
-                         # moyenne quand on les avait achetés en dessous (37 coins), et 13 % au-dessus (87 coins)
-MILLIARD = 1e15          # unités : leurs coins naissent avec un milliard de tokens, à six décimales
+# L'équipe qui lance ces coins-là en prend la moitié dès leur naissance, puis la revend petit à petit. Tant qu'elle en a
+# encore beaucoup, elle peut tout vendre d'un coup, et le prix s'effondre : un coin sur quatre finit ainsi. Mais quand elle
+# n'en a presque plus, il monte presque toujours. On les achète donc en deux fois : peu avec le trader, puis trois fois plus
+# à ce moment-là. Ces deuxièmes achats auraient gagné presque neuf fois sur dix.
+PREMIER, DEUXIEME = 0.5, 1.5  # ce qu'on met à chaque fois, par rapport à un achat normal
+EQUIPE_MIN = 0.05        # part du coin prise dès le début par un même wallet : en dessous, ce n'est pas l'équipe
+EQUIPE_ASSEZ = 0.30      # part du coin : quand on en a trouvé autant, l'équipe est au complet
+EQUIPE_PARTIE = 0.10     # part qu'il lui reste quand elle n'en a presque plus
+PREMIERS_BLOCS = 10      # après celui de la naissance, soit deux secondes : elle achète souvent dans le même, ou deux plus tard
+NAISSANCE_MAX = 30       # pages de mille transactions à remonter, au plus, pour retrouver la naissance du coin
+EFFONDRE = 0.7           # valeur, par rapport à la plus haute qu'on a vue : en dessous, le coin est déjà en train de tomber
 CONCENTRATION_MAX = reglage("COPIEUR_CONCENTRATION_MAX", 40.0)  # % chez les gros wallets
 CREATEUR_MAX = reglage("COPIEUR_CREATEUR_MAX", 10.0)  # % encore détenu par le créateur
 JEUNE = 900              # secondes : un coin déjà sur le grand marché à cet âge est monté trop vite
@@ -335,33 +344,80 @@ def lire_transaction(signature, bloc=0):
     raise ErreurApi(f"transaction {signature[:8]}… non lue ({erreur})")
 
 
-def trades_du_bloc(bloc, cherche):
-    """Les signatures des transactions de ce bloc qui citent ce compte, ou celle-là si on cherche une signature. Les
-    transactions vont dans LUES : elles ont tout ce qu'il faut pour être comprises. Un bloc pèse jusqu'à dix mégaoctets,
-    et on le déplie transaction par transaction, car un petit serveur n'a pas assez de mémoire pour l'avoir en entier."""
+def lire_bloc(bloc, cherche, patience=()):
+    """{signature: transaction} de ce bloc, pour celles qui citent ce compte, ou celle-là si on cherche une signature. Elles
+    ont tout ce qu'il faut pour être comprises. Un bloc pèse jusqu'à dix mégaoctets, et on le déplie transaction par
+    transaction, car un petit serveur n'a pas assez de mémoire pour l'avoir en entier."""
     texte = solana("getBlock", bloc, {
         "encoding": "json", "transactionDetails": "accounts", "rewards": False, "commitment": "confirmed",
-        "maxSupportedTransactionVersion": 1}, delai=15, patience=(), lire=bytes.decode)
+        "maxSupportedTransactionVersion": 1}, delai=15, patience=patience, lire=bytes.decode)
     debut = re.search(r'"transactions"\s*:\s*\[\s*', texte)
     if not debut:
         if "skipped" in texte:
-            return []  # personne n'a écrit ce bloc-là
+            return {}  # personne n'a écrit ce bloc-là
         raise ErreurApi(f"Solana getBlock : {texte[:150]}")
-    trouvees, lecteur, i = [], json.JSONDecoder(), debut.end()
+    trouvees, lecteur, i = {}, json.JSONDecoder(), debut.end()
     if f'"{cherche}"' not in texte:
-        return []
+        return {}
     heure = re.search(r'"blockTime"\s*:\s*(\d+)', texte)
     while texte[i] == "{":
         tx, fin = lecteur.raw_decode(texte, i)
         if texte.find(f'"{cherche}"', i, fin) >= 0:
             contenu = tx["transaction"]
-            trouvees.append(contenu["signatures"][0])
-            LUES[trouvees[-1]] = {"slot": bloc, "blockTime": int(heure[1]) if heure else int(time.time()),
-                                  "meta": tx["meta"], "transaction": {"message": contenu}}
+            trouvees[contenu["signatures"][0]] = {
+                "slot": bloc, "blockTime": int(heure[1]) if heure else int(time.time()),
+                "meta": tx["meta"], "transaction": {"message": contenu}}
         i = re.compile(r"[\s,]*").match(texte, fin).end()
+    return trouvees
+
+
+def trades_du_bloc(bloc, cherche):
+    """Les signatures trouvées par lire_bloc. Les transactions vont dans LUES."""
+    trouvees = lire_bloc(bloc, cherche)
+    LUES.update(trouvees)
     while len(LUES) > 100:
         LUES.popitem(last=False)
-    return trouvees
+    return [*trouvees]
+
+
+def equipe(mint, offre):
+    """Ceux qui ont lancé ce coin : ils en ont pris au moins 5 % dans les tout premiers blocs, et personne d'autre ne peut
+    aller aussi vite. Renvoie un de ces blocs, et les comptes où ils gardent leurs tokens (aucun, si ce n'est pas l'équipe).
+    Entre deux questions, une pause : la moitié de ce que Solana nous accorde reste là pour voir les trades."""
+    blocs, soldes, suite = [], {}, {}
+    for _ in range(NAISSANCE_MAX):
+        page = rpc("getSignaturesForAddress", mint, {
+            "limit": 1000, "commitment": "confirmed", **suite}, patience=(REFUS_S,))
+        blocs += [s["slot"] for s in page if not s.get("err")]
+        if len(page) < 1000:
+            break
+        suite = {"before": page[-1]["signature"]}
+        time.sleep(2)
+    else:
+        return 0, []  # une foule comme on n'en a jamais vu : on ne sait pas
+    if not blocs:
+        raise ErreurApi("naissance du coin introuvable")
+    for bloc in sorted({b for b in blocs if b <= blocs[-1] + PREMIERS_BLOCS}):
+        for tx in lire_bloc(bloc, mint, patience=(REFUS_S,)).values():
+            comptes = tx["transaction"]["message"]["accountKeys"]
+            signent = {c["pubkey"] for c in comptes if c["signer"]}  # la réserve de la plateforme de lancement ne signe pas
+            for b in [] if tx["meta"].get("err") else tx["meta"].get("postTokenBalances") or []:
+                if b["mint"] == mint and b.get("owner") in signent:
+                    soldes[comptes[b["accountIndex"]]["pubkey"]] = int(b["uiTokenAmount"]["amount"])
+        gros = {compte: n for compte, n in soldes.items() if n >= EQUIPE_MIN * offre}
+        if sum(gros.values()) >= EQUIPE_ASSEZ * offre:
+            break
+        time.sleep(3)
+    return bloc, [*gros]
+
+
+def part_gardee(bloc, comptes, offre):
+    """Part du coin encore dans ces comptes. Un compte vidé puis fermé n'existe plus. Pour un serveur en retard sur la
+    naissance du coin, il n'existe pas encore : on lui interdit de répondre."""
+    r = rpc("getMultipleAccounts", comptes, {
+        "encoding": "base64", "commitment": "confirmed", "minContextSlot": bloc,
+        "dataSlice": {"offset": 64, "length": 8}}, patience=())
+    return sum(int.from_bytes(base64.b64decode(etat["data"][0]), "little") for etat in r["value"] if etat) / offre
 
 
 def solde_token(wallet, mint, bloc=0):
@@ -591,6 +647,17 @@ def refus_token(t, sol, souple=False, prix=0):
     return ""
 
 
+def trop_cher(ordre, mise, prix):
+    """Raison de ne pas signer ce vrai ordre : au pire, que peut-il nous coûter ?"""
+    if not ordre:
+        return ""
+    pire = mise / max(1, int(ordre.get("otherAmountThreshold") or 0)) / prix - 1
+    reseau = (ordre.get("signatureFeeLamports") or 0) + (ordre.get("prioritizationFeeLamports") or 0)
+    if pire > 2 * HAUSSE_MAX:
+        return f"prix trop instable (jusqu'à {pire:+.0%})"
+    return "frais de réseau trop élevés en ce moment" if reseau > FRAIS_MAX * mise * LAMPORTS else ""
+
+
 # ---------------------------------------------------------------- portefeuille fictif
 
 class Portefeuille:
@@ -682,6 +749,19 @@ class Portefeuille:
     def mise_reelle(self, part=1):
         return round(max(MISE_REELLE_MIN, part * min(MISE_REELLE_MAX, PART_REELLE * self.argent_reel()[1])), 4)
 
+    def part(self, wallet):
+        """Ce qu'on met au premier achat, par rapport à une mise normale."""
+        return PREMIER if self.souple(wallet) else 1
+
+    def deuxieme_mise(self, reel):
+        """Zéro s'il ne reste pas assez d'argent, ou s'il en a déjà trop perdu aujourd'hui."""
+        if not reel:
+            mise = MISE * DEUXIEME / PREMIER
+            return mise if self.e["solde"] >= mise + FRAIS_ORDRE else 0
+        libre, total = self.argent_reel()
+        mise = min(self.mise_reelle(DEUXIEME), round(libre - RESERVE, 4))
+        return mise if mise >= MISE_REELLE_MIN and self.e["reel"]["gain_jour"] > -PERTE_JOUR_REELLE * total else 0
+
     def refus_achat(self, mint, wallet, reel=False):
         if self.tenues(mint, wallet) or reel and mint in self.positions:
             return "déjà en portefeuille"
@@ -690,27 +770,32 @@ class Portefeuille:
         if sum(p["reel"] == reel for p in self.positions.values()) >= POSITIONS_MAX:
             return "trop de positions ouvertes"
         libre, total = self.argent_reel() if reel else (self.e["solde"], 0)
-        if libre < (self.mise_reelle() + RESERVE if reel else MISE + FRAIS_ORDRE):
+        if libre < (self.mise_reelle(self.part(wallet)) + RESERVE if reel else MISE + FRAIS_ORDRE):
             return "solde insuffisant"
         # En fictif, pas de limite : l'essai doit aussi montrer la suite des mauvais jours.
         if reel and self.e["reel"]["gain_jour"] <= -PERTE_JOUR_REELLE * total:
             return "perte maximale du jour atteinte"
         return ""
 
-    def acheter(self, mint, symbole, trader, quantite, cout=None, offre=0):
+    def acheter(self, mint, symbole, trader, quantite, cout=None, offre=0, mise=MISE):
         """`cout` : ce que l'achat a coûté en vrai. Sans lui, l'achat est fictif.
-        `offre` : combien d'unités du coin existent, si on doit le revendre à CIBLE_SOUPLE."""
+        `offre` : combien d'unités du coin existent, pour un trader « souple »."""
         reel = cout is not None
         if not reel:
-            cout = MISE + FRAIS_ORDRE
+            cout = mise + FRAIS_ORDRE
             self.e["solde"] -= cout
-        self.positions[mint if reel else f"{mint}:{trader}"] = {
-            "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
-            "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
-            "offre": offre,
-            "gardes": {trader: 1.0},  # part que chacun de ses wallets garde depuis notre dernière vente
-            "echecs": 0,     # cotations « aucune route » de suite
-            "absences": 0}   # contrôles de suite où le trader n'a plus le token
+        cle = mint if reel else f"{mint}:{trader}"
+        if p := self.positions.get(cle):  # le deuxième achat. Il n'y en a jamais de troisième
+            p.update(quantite=p["quantite"] + int(quantite), cout=p["cout"] + cout, mise=p["mise"] + cout, equipe=False)
+        else:
+            self.positions[cle] = {
+                "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
+                "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
+                "offre": offre,
+                "equipe": None,  # pour le deuxième achat : [bloc de naissance, comptes de l'équipe], ou faux s'il n'en faut pas
+                "gardes": {trader: 1.0},  # part que chacun de ses wallets garde depuis notre dernière vente
+                "echecs": 0,     # cotations « aucune route » de suite
+                "absences": 0}   # contrôles de suite où le trader n'a plus le token
         self.e["deja"] = dict([*self.e["deja"].items(), (f"{mint}:{self.qui(trader)}", trader)][-COINS_COPIES:])
         self.e["mouvement"] = True
         self.sauver()
@@ -1166,8 +1251,7 @@ class Copieur:
                 try:
                     prix = ordre["prix"] / (await self.prix_sol() if ordre["en_usd"] else 1)
                     sol = self.sol_usd[1] or await self.prix_sol()  # le dernier connu suffit pour la liquidité
-                    demi = self.p.souple(wallet) and prix * MILLIARD > DEMI_SOUPLE
-                    mise = self.p.mise_reelle(0.5 if demi else 1) if reel else MISE
+                    mise = self.p.mise_reelle(self.p.part(wallet)) if reel else MISE
                     frais = FRAIS_ORDRE * min(1, mise / MISE)
                     essai = max(1, int(mise / prix))  # ce qu'il aurait eu pour notre mise
                     # Tout en même temps : chaque seconde compte.
@@ -1184,13 +1268,7 @@ class Copieur:
                         raison = f"prix déjà {hausse:+.0%} par rapport au trader"
                     if not raison and net(retour * quantite / essai, frais) < mise * (1 - ALLER_RETOUR_MAX):
                         raison = "revente trop chère"
-                    if not raison and pret:  # au pire, que peut nous coûter cet ordre ?
-                        pire = mise / max(1, int(pret.get("otherAmountThreshold") or 0)) / prix - 1
-                        reseau = (pret.get("signatureFeeLamports") or 0) + (pret.get("prioritizationFeeLamports") or 0)
-                        if pire > 2 * HAUSSE_MAX:
-                            raison = f"prix trop instable (jusqu'à {pire:+.0%})"
-                        elif reseau > FRAIS_MAX * mise * LAMPORTS:
-                            raison = "frais de réseau trop élevés en ce moment"
+                    raison = raison or trop_cher(pret, mise, prix)
                     if not raison and (tardif or retard > 60) and (
                             await asyncio.to_thread(solde_token, wallet, mint) < 0.97 * ordre["garde"]):
                         raison = "le trader a déjà commencé à revendre"
@@ -1219,20 +1297,20 @@ class Copieur:
         # Sans attendre Telegram : le trader a peut-être déjà revendu.
         self.lancer(self.dire(
             f"🟢 <b>Achat {'en vrai' if reel else 'fictif'} de {radar.esc(symbole)}</b> : {mise:.4g} SOL"
-            f"{dollars(mise, self.sol_usd[1])}{', demi-mise : le coin a déjà monté' if reel and demi else ''}\n"
+            f"{dollars(mise, self.sol_usd[1])}\n"
             f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
             f"il y a {duree(time.time() - heure)}\n"
             f"Prix : {hausse:+.0%} par rapport au sien. "
             f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>", silence=not reel))
         return True
 
-    async def _achat_rate(self, mint, symbole):
+    async def _achat_rate(self, mint, symbole, quoi="Achat"):
         """Le vrai ordre n'est pas passé. Faux pour réessayer au prix du moment, vrai pour abandonner."""
         self.rates[mint] = self.rates.get(mint, 0) + 1
         if self.rates[mint] < ORDRES_RATES:
             return False
         del self.rates[mint]
-        self.lancer(self.dire(f"❌ Achat de {radar.esc(symbole)} abandonné : l'ordre n'est pas passé, "
+        self.lancer(self.dire(f"❌ {quoi} de {radar.esc(symbole)} abandonné : l'ordre n'est pas passé, "
                               "le prix bouge trop vite. Ton argent n'a pas bougé."))
         return True
 
@@ -1246,7 +1324,7 @@ class Copieur:
                     self.p.sauver()
                     await self.suivre_vente(cle, raison)
 
-    # Les méthodes ci-dessous, jusqu'à surveiller_position, supposent que le verrou du token est déjà pris.
+    # Les méthodes ci-dessous, jusqu'à _controler, supposent que le verrou du token est déjà pris.
 
     async def suivre_vente(self, cle, raison="le trader vend"):
         """Vend la même part que le trader. En cas d'échec, la surveillance réessaie.
@@ -1453,35 +1531,99 @@ class Copieur:
         p["absences"] += 1
         return p["absences"] >= 2  # deux fois : un serveur en retard peut répondre zéro
 
+    async def _controler(self, cle):
+        """Faut-il vendre maintenant ? Si on le garde, renvoie la valeur du coin entier, en SOL (zéro : on n'en a pas besoin)."""
+        mint, p = jeton(cle), self.p.positions.get(cle)
+        if not p:
+            return 0
+        try:
+            cotation = await asyncio.to_thread(coter, mint, SOL, p["quantite"])
+            self.valeurs[cle] = net(cotation)
+        except SansRoute:
+            self.valeurs[cle] = 0.0
+            p["echecs"] += 1
+            if p["echecs"] >= ESSAIS_SANS_ROUTE:
+                self._solder(cle, p["quantite"], 0.0, "revente impossible, perte totale")
+            return 0
+        except ErreurApi as e:
+            print(f"Prix de {p['symbole']} indisponible : {e}", flush=True)
+            return 0  # panne du service : on ne conclut rien
+        p["echecs"] = 0
+        valeur = cotation / LAMPORTS / (1 - FRAIS_POOL) / p["quantite"] * p.get("offre", 0)
+        if time.time() - p["ouvert"] > DUREE_MAX_J * 86400:
+            await self._vendre(cle, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
+        elif self.valeurs[cle] >= GAIN_MAX * p["cout"]:
+            await self._vendre(cle, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
+        elif valeur >= CIBLE_SOUPLE:
+            await self._vendre(cle, 1, f"le coin vaut {CIBLE_SOUPLE} SOL, et ceux-là montent rarement plus haut")
+        elif await self._trader_parti(cle):
+            await self._vendre(cle, 1, "le trader n'a plus ce token")
+        else:
+            await self.suivre_vente(cle)
+            return valeur
+        return 0
+
     async def surveiller_position(self, cle):
-        mint = jeton(cle)
-        async with self.verrou(mint):
-            p = self.p.positions.get(cle)
-            if not p:
-                return
-            try:
-                cotation = await asyncio.to_thread(coter, mint, SOL, p["quantite"])
-                self.valeurs[cle] = net(cotation)
-            except SansRoute:
-                self.valeurs[cle] = 0.0
-                p["echecs"] += 1
-                if p["echecs"] >= ESSAIS_SANS_ROUTE:
-                    self._solder(cle, p["quantite"], 0.0, "revente impossible, perte totale")
-                return
-            except ErreurApi as e:
-                print(f"Prix de {p['symbole']} indisponible : {e}", flush=True)
-                return  # panne du service : on ne conclut rien
-            p["echecs"] = 0
-            if time.time() - p["ouvert"] > DUREE_MAX_J * 86400:
-                await self._vendre(cle, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
-            elif self.valeurs[cle] >= GAIN_MAX * p["cout"]:
-                await self._vendre(cle, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
-            elif cotation / LAMPORTS / (1 - FRAIS_POOL) / p["quantite"] * p.get("offre", 0) >= CIBLE_SOUPLE:
-                await self._vendre(cle, 1, f"le coin vaut {CIBLE_SOUPLE} SOL, et ceux-là montent rarement plus haut")
-            elif await self._trader_parti(cle):
-                await self._vendre(cle, 1, "le trader n'a plus ce token")
+        async with self.verrou(jeton(cle)):
+            valeur = await self._controler(cle)
+        if valeur and cle in self.p.positions:
+            await self.renforcer(cle, valeur)
+
+    async def renforcer(self, cle, valeur):
+        """Le deuxième achat, quand l'équipe qui a lancé le coin n'en a presque plus. `valeur` : du coin entier, en SOL.
+        On ne prend le verrou que pour acheter : une question à Solana ne doit jamais faire attendre une vente."""
+        p, mint = self.p.positions[cle], jeton(cle)
+        p["haut"] = max(valeur, p.get("haut") or p["cout"] / p["quantite"] * p["offre"])
+        # La première minute, les listes et les blocs que Solana nous accorde servent à voir les trades.
+        if p.get("equipe") is False or time.time() - p["ouvert"] < 60:
+            return
+        try:
+            if not p.get("equipe"):
+                bloc, comptes = await asyncio.to_thread(equipe, mint, p["offre"])
+                p["equipe"] = [bloc, comptes] if comptes else False
+            elif not p.get("partie"):
+                if await asyncio.to_thread(part_gardee, *p["equipe"], p["offre"]) >= EQUIPE_PARTIE:
+                    return
+                p["partie"] = True  # on achètera au tour suivant : le prix dira alors si elle vient de tout vendre d'un coup
+            elif valeur < EFFONDRE * p["haut"]:
+                p["equipe"] = False
             else:
-                await self.suivre_vente(cle)
+                async with self.verrou(mint):
+                    if valeur < CAP_SOUPLE and self.p.positions.get(cle) is p:
+                        await self._deuxieme_achat(cle, valeur / p["offre"])
+                return
+        except ErreurApi as e:
+            print(f"Deuxième achat de {mint} à refaire : {e}", flush=True)
+        self.p.sauver()
+
+    async def _deuxieme_achat(self, cle, prix):
+        """S'il n'a pas lieu, on réessaie au tour suivant. `prix` : d'une unité, en SOL. Le verrou du token est déjà pris."""
+        p, mint = self.p.positions[cle], jeton(cle)
+        reel, avant = p["reel"], (p["cout"], p["quantite"])
+        mise = self.p.deuxieme_mise(reel)
+        if not mise or 1 - max(p["gardes"].values()) >= VENTE_MIN:
+            return  # pas d'argent, ou une vente qui n'est pas encore passée
+        annonce, ordre = await asyncio.to_thread(self.devis_achat, mint, mise, reel)
+        quantite = int(annonce * (1 - GLISSEMENT))
+        # D'autres achats ont pu passer pendant ce temps, ou l'utilisateur tout arrêter.
+        if (self.p.deuxieme_mise(reel) < mise or reel and not self.en_reel(p["trader"])
+                or mise / max(quantite, 1) > (1 + HAUSSE_MAX) * prix or trop_cher(ordre, mise, prix)):
+            return
+        if not reel:
+            self.p.acheter(mint, p["symbole"], p["trader"], quantite, mise=mise)
+        elif await self.ordre_reel(mint, ordre, sens="achat", symbole=p["symbole"], trader=p["trader"], offre=p["offre"]):
+            mise, quantite = p["cout"] - avant[0], p["quantite"] - avant[1]  # ce qu'on a vraiment payé
+        else:
+            if await self._achat_rate(f"{mint} 2", p["symbole"], "Deuxième achat"):
+                p["equipe"] = False
+                self.p.sauver()
+            return
+        self.lancer(self.dire(
+            f"🟢 <b>Deuxième achat {'en vrai' if reel else 'fictif'} de {radar.esc(p['symbole'])}</b> : {mise:.4g} SOL"
+            f"{dollars(mise, self.sol_usd[1])}\n"
+            "Ceux qui ont lancé ce coin n'en ont presque plus : ils ne peuvent plus le faire s'effondrer d'un coup.\n"
+            f"Prix : {mise / quantite / (avant[0] / avant[1]) - 1:+.0%} par rapport au premier achat.\n<code>{mint}</code>",
+            silence=not reel))
 
     async def bilan_du_jour(self):
         """Une fois par jour s'il s'est passé quelque chose, sinon une fois par semaine."""
@@ -1778,9 +1920,9 @@ class Copieur:
     def bonjour(self):
         if self.p.e["reel"]["etat"] == "actif":
             return (f"🤖 Copieur en marche, <b>avec ton argent</b> : {self.p.argent_reel()[0]:.3g} SOL disponibles, "
-                    f"{self.p.mise_reelle():.3g} SOL par achat.")
+                    f"{self.p.mise_reelle(PREMIER):.3g} à {self.p.mise_reelle(PREMIER + DEUXIEME):.3g} SOL par coin.")
         return (f"🤖 Copieur en marche, argent <b>fictif</b> : {self.p.e['solde']:.2f} SOL disponibles, "
-                f"{MISE} SOL par achat.")
+                f"{MISE:g} à {MISE * (1 + DEUXIEME / PREMIER):g} SOL par coin.")
 
     async def marche(self):
         # Assez de place pour que des lectures lentes ne retardent jamais une vente.

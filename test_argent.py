@@ -350,7 +350,7 @@ def test_du_depot_au_retrait(banque, monkeypatch):
     banque.sol[w] += SOL
     messages = surveiller(b)
     assert "1.05 SOL (environ 105 $)" in messages[0] and "L'essai a marché" in messages[1]
-    assert "0.105 SOL (environ 10 $) par achat" in messages[1] and len(messages) == 2
+    assert "de 0.0525 SOL (environ 5 $) à 0.21 SOL (environ 21 $) par coin" in messages[1] and len(messages) == 2
     assert reel["etat"] == "pret" and juste(b, banque) and reel["depose"] == pytest.approx(1.05)
     assert 0 < reel["essai"] < 0.001
     assert "Aucun coin" not in b.messages and "OUI" in ecrire(b, "/argent")[0]
@@ -494,7 +494,7 @@ def test_achat_refuse(b, banque, monkeypatch, capsys):
     b.p.e["reel"]["gain_jour"] = -.21
     refuse("perte maximale du jour")
     b.p.e["reel"]["gain_jour"], b.p.e["reel"]["lamports"] = 0, 0.11 * SOL
-    monkeypatch.setattr(b.p, "mise_reelle", lambda: 0.1)
+    monkeypatch.setattr(b.p, "mise_reelle", lambda part: 0.1)
     jouer(b, banque, tx(**ACHAT))
     assert "solde insuffisant" in capsys.readouterr().out and not b.p.positions
 
@@ -566,19 +566,113 @@ def test_frais_plafonnes(b, banque):
     assert banque.commandes[-1]["priorityFeeLamports"] == "2000000" and not b.p.positions
 
 
-def test_demi_mise(b, banque, monkeypatch):
-    """Avec du vrai argent, on met deux fois moins sur le coin d'un « souple » qui vaut déjà plus de 130 SOL."""
-    for souple, valeur, mise in (True, 129, .1), (True, 131, .05), (False, 131, .1):
+def test_deux_mises(b, banque, monkeypatch):
+    """Sur les coins des « souples », le premier vrai achat est deux fois plus petit que les autres."""
+    for souple, mise in (True, .05), (False, .1):
         b.p.e["selection"]["traders"][0]["souple"] = souple
-        monkeypatch.setattr(c, "infos_token", lambda m, v=valeur: {**BON, "circSupply": v, "decimals": 6})
-        monkeypatch.setattr(c, "MILLIARD", valeur * 10**6)
         jouer(b, banque, tx(**ACHAT))
-        assert b.p.positions[M]["cout"] == pytest.approx(mise, rel=.03)
-        assert "Achat en vrai" in b.messages[-1] and ("demi-mise" in b.messages[-1]) is (mise < .1)
+        assert b.p.positions[M]["cout"] == pytest.approx(mise, rel=.03) and "Achat en vrai" in b.messages[-1]
         assert "Vente en vrai" in ecrire(b, "/vendre")[0] and juste(b, banque)
-    for total, entiere, demie in (.1, .02, .02), (.3, .03, .02), (4, .4, .2), (50, 1, .5):
+    for total, normale, premiere, deuxieme in (.1, .02, .02, .02), (.3, .03, .02, .045), (4, .4, .2, .6), (50, 1, .5, 1.5):
         b.p.e["reel"]["lamports"] = total * SOL
-        assert (b.p.mise_reelle(), b.p.mise_reelle(.5)) == pytest.approx((entiere, demie))
+        assert (b.p.mise_reelle(), b.p.mise_reelle(c.PREMIER), b.p.deuxieme_mise(True)) == pytest.approx(
+            (normale, premiere, deuxieme))
+    for total, deuxieme in (.05, .03), (.039, 0):           # presque tout est déjà placé : ce qui reste, ou rien
+        b.p.acheter("m", "M", W, 1, cout=10)
+        b.p.e["reel"]["lamports"] = total * SOL
+        assert b.p.deuxieme_mise(True) == pytest.approx(deuxieme)
+        del b.p.positions["m"]
+    b.p.e["reel"].update(lamports=4 * SOL, gain_jour=-.8)
+    assert b.p.deuxieme_mise(True) == 0                     # déjà un cinquième de perdu aujourd'hui
+    b.p.e["reel"]["gain_jour"] = -.79
+    assert b.p.deuxieme_mise(True) == pytest.approx(.6)
+
+
+@pytest.fixture
+def lance(b, banque, monkeypatch):
+    """Un coin de 125 SOL acheté en vrai il y a deux minutes, comme un trader « souple ». L'équipe n'en a presque plus."""
+    monkeypatch.setattr(c, "infos_token", lambda m: {**BON, "circSupply": 125, "decimals": 6})
+    monkeypatch.setattr(c, "equipe", lambda mint, offre: (70, ["gros"]))
+    monkeypatch.setattr(c, "part_gardee", lambda bloc, comptes, offre: .05)
+    b.p.e["selection"]["traders"][0]["souple"] = True
+    jouer(b, banque, tx(**ACHAT))
+    b.p.positions[M]["ouvert"] -= 120
+    surveiller(b)
+    surveiller(b)
+    p = b.p.positions[M]
+    assert p["equipe"] == [70, ["gros"]] and p["partie"] and p["cout"] == pytest.approx(.05, rel=.03) and juste(b, banque)
+    return b
+
+
+def test_vrai_deuxieme_achat(lance, banque):
+    b, avant = lance, len(banque.txs)
+    premier = b.p.positions[M]["cout"]
+    messages = surveiller(b)
+    p = b.p.positions[M]
+    deuxieme = p["cout"] - premier                          # ce qu'il a vraiment coûté
+    assert f"Deuxième achat en vrai de XYZ</b> : {deuxieme:.4g} SOL" in messages[0] and "Prix : -1%" in messages[0]
+    assert deuxieme == pytest.approx(.15, rel=.02) and p["mise"] == p["cout"] and p["equipe"] is False and b.sonneries
+    assert juste(b, banque) and len(banque.txs) == avant + 1
+    for _ in range(3):
+        surveiller(b)
+    assert len(banque.txs) == avant + 1
+    banque.prix[M] = 1500.0
+    jouer(b, banque, tx(1, 10**6, 0))                       # le trader revend : tout part, les deux achats ensemble
+    assert "Vente en vrai" in b.messages[-1] and not b.p.positions and juste(b, banque) and not banque.tokens.get(
+        (b.wallet.adresse, M))
+
+
+def test_deuxieme_achat_coupe(lance, banque, monkeypatch):
+    """Le serveur s'arrête juste après avoir envoyé le deuxième ordre : au redémarrage, il est retrouvé, pas renvoyé."""
+    b, avant = lance, len(banque.txs)
+    banque.incidents = ["arrêt"]
+    with pytest.raises(Arret):
+        surveiller(b)
+    b = demarrer(banque, monkeypatch)
+    assert b.p.positions[M]["cout"] == pytest.approx(.05, rel=.03) and b.p.e["reel"]["ordres"]
+    surveiller(b)
+    p = b.p.positions[M]
+    assert p["cout"] == pytest.approx(.2, rel=.03) and p["equipe"] is False and juste(b, banque)
+    surveiller(b)
+    assert len(banque.txs) == avant + 1
+
+
+def test_deuxieme_achat_rate(lance, banque):
+    """L'ordre ne passe pas : trois essais, puis on garde le premier achat et on le dit."""
+    b, avant = lance, len(banque.txs)
+    for n in range(3):
+        banque.incidents = ["refus"]
+        messages = surveiller(b)
+        assert bool(messages) is (n == 2) and M not in b.rates                  # une vente n'est pas concernée
+    assert "❌ Deuxième achat de XYZ abandonné" in messages[0] and len(messages) == 1
+    surveiller(b)
+    p = b.p.positions[M]
+    assert p["equipe"] is False and p["cout"] == pytest.approx(.05, rel=.03) and len(banque.txs) == avant and juste(b, banque)
+    assert c.Portefeuille(b.p.fichier).positions[M]["equipe"] is False                              # même s'il redémarre
+
+
+def test_deuxieme_achat_interdit(lance, banque, monkeypatch):
+    """Rien si l'utilisateur a tout arrêté, si la journée est trop mauvaise, ou si l'ordre pourrait coûter trop cher."""
+    b, avant, reel = lance, len(banque.txs), lance.p.e["reel"]
+
+    def rien():
+        surveiller(b)
+        return len(banque.txs) == avant and b.p.positions[M]["equipe"] == [70, ["gros"]]
+    ecrire(b, "/stop")
+    assert not b.en_reel(W) and rien()
+    ecrire(b, "/argent", "OUI")
+    assert b.en_reel(W)
+    reel["gain_jour"] = -.21
+    assert rien()
+    reel["gain_jour"] = 0
+    commander = a.commander
+    monkeypatch.setattr(a, "commander", lambda *x, **k: {**commander(*x, **k), "otherAmountThreshold": "110000"})
+    assert rien()
+    monkeypatch.setattr(a, "commander", lambda *x, **k: {**commander(*x, **k), "prioritizationFeeLamports": SOL // 100})
+    assert rien()
+    monkeypatch.setattr(a, "commander", commander)
+    surveiller(b)
+    assert len(banque.txs) == avant + 1 and juste(b, banque)
 
 
 def test_arret_pendant_un_devis(b, banque, monkeypatch, capsys):
