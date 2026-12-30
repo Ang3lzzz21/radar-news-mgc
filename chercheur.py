@@ -74,8 +74,10 @@ ESPOIR_J, ESPOIR = 10, 0.002  # ou moins, si ses chances d'être bon dépassent 
 SILENCE_J = 2            # jours sans trade : ce trader a peut-être changé de wallet
 SUITE_H = 6, 24          # heures entre deux recherches de ses nouveaux wallets : quand il se tait, et le reste du temps
 SUITE_COINS, SUITE_J = 2, 10  # coins qu'un nouveau wallet doit avoir achetés, depuis tant de jours au plus
-ENVOIS_LUS = 300         # transactions relues sur son compte d'échange : environ un mois
+ENVOIS_LUS = 300         # transactions relues sur chacun de ses comptes d'échange : environ un mois
 ENVOI_MIN = 0.2, 12      # SOL, dollars
+MACHINE = 3600           # secondes : un wallet qui fait cent transactions en si peu de temps n'est à personne, c'est le
+                         # guichet d'une plateforme d'échange, par exemple
 
 
 def solde(tx, wallet, mint, cle):
@@ -316,15 +318,16 @@ class Chercheur:
 
     def suite(self):
         """La fiche d'un nouveau wallet d'un trader suivi, sinon None. Les meilleurs en changent souvent pour ne pas être
-        copiés, et s'en servent quelques jours avant de laisser les anciens. Mais tous envoient leur argent au même
-        compte d'échange."""
+        copiés, et s'en servent quelques jours avant de laisser les anciens. Mais tous envoient leur argent aux mêmes
+        comptes d'échange (`echange`, le principal, et `depots`, les autres)."""
         for fiche, dernier, connus in self.personnes():
             echange = self.e["echanges"].setdefault(fiche["echange"], {"vu": 0, "envois": {}})
             actif = time.time() - dernier < SILENCE_J * 86400
             if time.time() - echange["vu"] < SUITE_H[actif] * 3600:
                 continue
             echange["vu"] = time.time()
-            self.lire_envois(fiche["echange"], echange)
+            for compte in fiche["echange"], *fiche.get("depots", ()):
+                self.lire_envois(compte, echange)
             # Un wallet qui s'arrête après son envoi ne servira plus : seuls comptent ses achats d'après.
             depuis = time.time() - SUITE_J * 86400 if actif else dernier
             coins = {w: self.coins_achetes(w, max(depuis, heure)) for w, heure in echange["envois"].items()
@@ -339,7 +342,7 @@ class Chercheur:
                 sien = c.lire_resultat(resultat)
                 print(f"{c.court(wallet)}, autre wallet de {fiche['nom']} : {resultat}", flush=True)
                 if resultat.startswith("trop peu") or sien[0] and c.chances(*sien) >= JUGER_SUITE[1] * c.BONS:
-                    return {**{cle: fiche[cle] for cle in ("resultat", "souple", "echange") if cle in fiche},
+                    return {**{cle: fiche[cle] for cle in ("resultat", "souple", "echange", "depots") if cle in fiche},
                             "wallet": wallet, "depuis": time.time(),
                             "nom": f"{c.court(wallet)}, suite de {fiche['nom'].split(', suite de ')[-1]}"}
         return None
@@ -372,8 +375,10 @@ class Chercheur:
 
     def coins_achetes(self, wallet, heure):
         """Les coins que ce wallet a achetés depuis cette heure, d'après ses trente dernières transactions."""
-        liste = [s for s in self.lire("getSignaturesForAddress", wallet, {"limit": 100})
-                 if not s["err"] and s["blockTime"] > heure]
+        liste = self.lire("getSignaturesForAddress", wallet, {"limit": 100})
+        if len(liste) == 100 and liste[0]["blockTime"] - liste[-1]["blockTime"] < MACHINE:
+            return set()
+        liste = [s for s in liste if not s["err"] and s["blockTime"] > heure]
         ordres = [c.analyser_tx(tx, wallet) for s in liste[:30] if (tx := self.transaction(s["signature"]))]
         return {ordre["mint"] for ordre in ordres if ordre and ordre["sens"] == "achat"}
 

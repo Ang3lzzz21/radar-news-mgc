@@ -1016,6 +1016,39 @@ def test_equipe_inconnue(lance, capsys):
     assert p["equipe"] is False
 
 
+def envoi(vers, sol=1.0, **autres):
+    """W envoie des SOL à quelqu'un."""
+    n = round(sol * 1e9)
+    return {"blockTime": time.time(), "transaction": {"message": {"accountKeys": [
+        {"pubkey": "payeur", "signer": True}, {"pubkey": W, "signer": True}, {"pubkey": vers, "signer": False}]}},
+        "meta": {"err": None, "fee": 5000, "preBalances": [10**9, 10**11, 7], "postBalances": [10**9 - 5000, 10**11 - n, 7 + n],
+                 "preTokenBalances": [], "postTokenBalances": [], **autres}}
+
+
+def test_nouveau_compte_d_echange(bot, monkeypatch):
+    """Un trader suivi envoie son argent à un nouveau compte. Si deux de ses wallets le font, ce compte est à lui, et ses
+    prochains wallets y enverront sans doute le leur."""
+    fiche, echange, connu, neuf = bot.p.e["selection"]["traders"][0], "E" * 44, "A" * 44, "D" * 44
+    fiche.update(echange=echange, depots=[connu], aussi=[X])
+    garde = {cle: tx(0, 5, 5)["meta"][cle] for cle in ("preTokenBalances", "postTokenBalances")}
+    jouer(bot, monkeypatch, envoi(neuf, .1), envoi(neuf, err={"x": 1}), envoi(neuf, **garde), envoi(neuf, -1), tx(-1))
+    assert not bot.p.e["envois"] and not bot.p.positions
+    jouer(bot, monkeypatch, envoi(neuf), envoi(neuf, 2), envoi(echange), envoi(X))
+    assert bot.p.e["envois"] == {neuf: [W], echange: [W], X: [W]}
+    assert [f["depots"] for f, *_ in bot.personnes()] == [[connu]]  # un seul de ses wallets : c'est peut-être un ami
+    for vers in connu, neuf, echange, X:
+        jouer_comme(bot, monkeypatch, "Z" * 44, envoi(vers))        # quelqu'un d'autre
+    assert [f["depots"] for f, *_ in bot.personnes()] == [[connu]]
+    for vers in neuf, echange, connu, "W" * 43 + "2":
+        jouer_comme(bot, monkeypatch, X, envoi(vers))
+    bot.p.noter_envoi("Z" * 44, X)
+    bot.p.noter_envoi(X, X)
+    assert [f["depots"] for f, *_ in bot.personnes()] == [[connu, neuf]] and fiche["depots"] == [connu]
+    for n in range(98):
+        bot.p.noter_envoi(W, str(n))
+    assert [*c.Portefeuille(bot.p.fichier).e["envois"]][:4] == ["W" * 43 + "2", X, "0", "1"]  # les cent derniers, dans l'ordre
+
+
 def test_entourage(bot, monkeypatch):
     """Chaque achat d'un trader suivi, copié ou non, sert à la recherche : qui d'autre achète ce coin ?"""
     notes = []
@@ -1649,8 +1682,8 @@ def test_trader_silencieux(bot, monkeypatch):
     asyncio.run(bot.rattraper(W))
     assert repere["heure"] > vieux + jour and repere["trade"] == vieux
     assert bot.personnes() == []                        # on ne connaît pas son compte d'échange
-    fiche["echange"], bot.p.recales, e["traders"]["P" * 44] = "E" * 44, {"R" * 44}, {
-        "copies": 15, "gagnantes": 0, "gain": -1, "parts": -12., "carres": 10.}
+    fiche.update(echange="E" * 44, depots=[])
+    bot.p.recales, e["traders"]["P" * 44] = {"R" * 44}, {"copies": 15, "gagnantes": 0, "gain": -1, "parts": -12., "carres": 10.}
     assert bot.personnes() == [(fiche, vieux, {W, "R" * 44, "P" * 44})]  # sans les recalés, ni ceux qui font perdre
     e["reperes"], bot.p.recales = {}, set()
     assert bot.personnes() == []                        # pas encore suivi : on ne sait rien

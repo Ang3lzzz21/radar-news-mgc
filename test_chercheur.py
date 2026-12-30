@@ -30,6 +30,7 @@ class Chaine:
         self.petits = 0                                 # un coin sur tant est acheté à sa naissance, sur pump.fun
         self.voisins = {}                               # {coin: (trades avant l'achat d'un trader suivi, trades après)}
         self.envois, self.envois_dollars = [], []       # transactions du compte d'échange ECHANGE
+        self.ailleurs_envois = {}                       # {autre compte où quelqu'un envoie de l'argent : ses transactions}
         self.perdues = []                               # celles que le prochain serveur interrogé ne trouvera pas
         monkeypatch.setattr(c, "rpc", self.rpc)
         monkeypatch.setattr(c, "jupiter", self.jupiter)
@@ -114,13 +115,15 @@ class Chaine:
             liste += [{"signature": f"bruit {wallet[0]} {i} {k}", "err": None, "blockTime": heure} for k in range(self.bruit)]
         return liste
 
-    def envoi(self, wallet, sol, jours, dollars=0, signe=True):
+    def envoi(self, wallet, sol, jours, dollars=0, signe=True, vers=ECHANGE):
         """Il y a tant de jours, ce wallet a envoyé tant de SOL, ou de dollars, au compte d'échange."""
         liste, bouge = self.envois_dollars if dollars else self.envois, round(sol * 10**9)
-        s, heure = f"envoi {'$ ' * bool(dollars)}{len(liste)}", time.time() - jours * JOUR
+        if vers != ECHANGE:
+            liste = self.ailleurs_envois.setdefault(vers, [])
+        s, heure = f"envoi {'$ ' * bool(dollars)}{vers[0] * (vers != ECHANGE)}{len(liste)}", time.time() - jours * JOUR
         liste.append({"signature": s, "err": None, "blockTime": heure})
         self.txs[s] = {"blockTime": heure, "transaction": {"message": {"accountKeys": [
-            {"pubkey": k, "signer": k != ECHANGE and signe} for k in ("payeur", wallet, *[ECHANGE] * (not dollars))]}},
+            {"pubkey": k, "signer": k != vers and signe} for k in ("payeur", wallet, *[vers] * (not dollars))]}},
             "meta": {"preBalances": [10**9, 10**12, 5], "postBalances": [10**9 - 5000, 10**12 - bouge, 5 + bouge],
                      **{cle: [{"owner": w, "mint": USDC, "uiTokenAmount": {"amount": str(round(n * 10**6))}}
                               for w, n in ((wallet, 900 - part), (ECHANGE, part))]
@@ -150,8 +153,8 @@ class Chaine:
         assert methode == "getSignaturesForAddress"
         if sujet == h.PAYEUR:
             return self.fomo
-        if sujet in (ECHANGE, "argent " + ECHANGE):
-            envois = self.envois if sujet == ECHANGE else self.envois_dollars
+        if sujet in (ECHANGE, "argent " + ECHANGE, *self.ailleurs_envois):
+            envois = self.ailleurs_envois.get(sujet, self.envois if sujet == ECHANGE else self.envois_dollars)
             lus = [s["signature"] for s in envois].index(options["until"]) + 1 if "until" in options else 0
             return envois[lus:][::-1]
         if sujet[7:] in self.voisins:                   # le plus récent d'abord, comme Solana
@@ -719,6 +722,40 @@ def test_change_de_wallet(chaine, x, capsys):
         assert bool(x.suite()) is trouve
     chaine.fois = [2.0] * 34 + [.5] * 6                 # une mauvaise semaine : un inconnu serait écarté, pas lui
     assert not x.etudier(BON)[0] and cherche() == f"{c.court(BON)}, suite de Lui"
+
+
+def test_plusieurs_comptes_d_echange(chaine, x):
+    """Un trader peut envoyer son argent à plusieurs comptes : on lit ce qui arrive sur chacun."""
+    lui, autre = "L" * 44, "A" * 44
+    fiche = {"wallet": lui, "nom": "Lui", "resultat": "+18% par copie, à 8% près (159 coins)", "echange": ECHANGE}
+    x.personnes = lambda: [(fiche, time.time() - 7 * JOUR, {lui})]
+    chaine.envoi(lui, 3, 30)
+    chaine.envoi(BON, 2, 20, vers=autre)
+
+    def cherche():
+        chaine.avance += h.SUITE_H[0] * 3600 + 1
+        return x.suite()
+    assert cherche() is None
+    fiche["depots"] = [autre]
+    trouve = cherche()
+    assert (trouve["wallet"], trouve["echange"], trouve["depots"]) == (BON, ECHANGE, [autre])
+    lus = len(chaine.lus)
+    assert cherche()["wallet"] == BON and not any(s.startswith("envoi") for s in chaine.lus[lus:])  # déjà lus
+
+
+def test_guichet(chaine, x):
+    """Le guichet d'une plateforme d'échange envoie aussi de l'argent à son compte : cent transactions en dix minutes."""
+    chaine.coins, heure = 60, time.time() - 90 * JOUR
+    assert len(x.coins_achetes(BON, heure)) == 15       # trente transactions : un achat et une vente par coin
+    lire, lus = x.lire, len(chaine.lus)
+
+    def rapide(methode, *a):
+        r = lire(methode, *a)
+        return r if methode == "getTransaction" else [{**s, "blockTime": time.time() - 6 * i} for i, s in enumerate(r)]
+    x.lire = rapide
+    assert x.coins_achetes(BON, heure) == set() and len(chaine.lus) == lus
+    chaine.coins = 10                                   # vingt en deux minutes : un wallet tout neuf
+    assert len(x.coins_achetes(BON, heure)) == 10
 
 
 def test_prometteur(chaine, x, capsys):

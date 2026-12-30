@@ -594,6 +594,17 @@ def partis(tx, wallet):
     return avant - apres
 
 
+def destinataire(tx, wallet):
+    """À qui ce wallet envoie-t-il des SOL ? À personne si des tokens bougent aussi."""
+    meta = tx.get("meta") or {}
+    if meta.get("err") or meta.get("postTokenBalances"):
+        return ""
+    bouge = {compte["pubkey"]: (apres - avant) / LAMPORTS for compte, avant, apres in zip(
+        tx["transaction"]["message"]["accountKeys"], meta["preBalances"], meta["postBalances"])}
+    vers = max(bouge, key=bouge.get)
+    return vers if chercheur.ENVOI_MIN[0] <= bouge[vers] <= -bouge.get(wallet, 0) else ""
+
+
 # ---------------------------------------------------------------- filtre des tokens
 
 def trop_vite(t, heure):
@@ -674,6 +685,7 @@ class Portefeuille:
         # la dernière recherche la remplace.
         self.e.setdefault("trouves", [])  # traders trouvés par le bot, à l'essai ou en attente d'une place
         self.e.setdefault("deja", {})     # {coin et trader : wallet dont l'achat a été copié}, pour les derniers coins
+        self.e.setdefault("envois", {})   # {compte : wallets suivis qui lui ont envoyé des SOL}, pour les cent derniers
         self.e.setdefault("reel", {
             "etat": "eteint",    # eteint, attente (d'un dépôt), pret, actif ou pause
             "lamports": 0,       # solde du wallet d'après nos propres transactions
@@ -708,7 +720,7 @@ class Portefeuille:
     def sauver(self):
         self.fichier.parent.mkdir(exist_ok=True)
         tmp = self.fichier.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.e, indent=1, sort_keys=True), encoding="utf-8")
+        tmp.write_text(json.dumps(self.e, indent=1), encoding="utf-8")
         tmp.replace(self.fichier)
 
     @property
@@ -729,6 +741,18 @@ class Portefeuille:
     def ses_wallets(self, wallet):
         fiche = self.fiche(wallet)
         return {fiche["wallet"], *fiche.get("aussi", ())}
+
+    def noter_envoi(self, wallet, compte):
+        envois = dict(self.e["envois"])
+        envois[compte] = sorted({*envois.pop(compte, ()), wallet})
+        self.e["envois"] = dict([*envois.items()][-100:])
+        self.sauver()
+
+    def depots(self, fiche, wallets):
+        """Les autres comptes d'échange de cette personne : ceux de la liste, et ceux où deux de ses wallets envoient des
+        SOL. Elle en change parfois, et ses prochains wallets y enverront aussi leur argent."""
+        nouveaux = {compte for compte, qui in self.e["envois"].items() if len(wallets & {*qui}) > 1}
+        return sorted({*fiche.get("depots", ()), *nouveaux} - wallets - {fiche["echange"]})
 
     def tenues(self, mint, wallet):
         """Celles que l'on doit à ce trader, pour ce coin."""
@@ -1062,6 +1086,8 @@ class Copieur:
                 # On n'y reconnaît pas une vente, mais il n'a plus le coin : on vend sans attendre `_trader_parti`.
                 for mint in partis(tx, wallet) if bloc >= dernier else ():
                     await self.copier_vente(wallet, {"mint": mint, "part": 1.0}, "le trader n'a plus ce token")
+                if vers := destinataire(tx, wallet):
+                    self.p.noter_envoi(wallet, vers)
                 return "rien"
             if ordre["sens"] == "vente":
                 await self.copier_vente(wallet, ordre)
@@ -1086,7 +1112,7 @@ class Copieur:
         return max(self.p.e["reperes"].get(w, {}).get("trade", 0) for w in self.p.ses_wallets(wallet))
 
     def personnes(self):
-        """Ceux dont on connaît le compte d'échange : [(fiche, heure du dernier trade, wallets connus ou écartés)].
+        """Ceux dont on connaît un compte d'échange : [(fiche, heure du dernier trade, wallets connus ou écartés)].
         Une même personne peut avoir plusieurs fiches : elle se tait quand elles se taisent toutes."""
         e, personnes, ecartes = self.p.e, {}, self.p.ecartes() | self.p.recales
         for t in e["selection"]["traders"] + e["trouves"]:
@@ -1097,7 +1123,8 @@ class Copieur:
                 personnes.setdefault(t["echange"], []).append((heure, t))
         derniers = [(*max(p, key=lambda x: x[0]), {w for _, t in p for w in self.p.ses_wallets(t["wallet"])})
                     for p in personnes.values()]
-        return [(t, heure, wallets | ecartes) for heure, t, wallets in derniers if heure]  # sinon, pas encore suivi
+        return [({**t, "depots": self.p.depots(t, wallets)}, heure, wallets | ecartes)
+                for heure, t, wallets in derniers if heure]  # sinon, pas encore suivi
 
     def avancer(self, wallet, liste):
         """Toutes les transactions de `liste` (la plus récente d'abord) sont réglées, et celles d'avant aussi."""
