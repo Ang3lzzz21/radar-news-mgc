@@ -1,5 +1,5 @@
 {
- "date": 1798623616,
+ "date": 1798623617,
  "marche": [
   {
    "wallet": "xGCX8xZsb85xxUJmFPVB5oj82H8pqqjZJ9XtBsPXmkg",
@@ -61,6 +61,12 @@
    "wallet": "4CdLGowajrb5fn3fvcfGwVyajZWaXexXtEzx4bqgjLF7",
    "nom": "4CdL…jLF7",
    "resultat": "+64% par copie, à 55% près (14 coins)"
+  },
+  {
+   "wallet": "uxtoRPdPjRekYmxs1uUqVRZWh38iqonc9KgPuZXPeSY",
+   "nom": "l'équipe du lundi et du jeudi",
+   "resultat": "+25% par copie, à 22% près (11 coins, très risqués)",
+   "lanceur": true
   }
  ],
  "passage": [

@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 import copieur as c
+import lancements
 
 W, X, M = "W" * 44, "X" * 44, "M" * 44
 F = f"{M}:{W}"  # la copie fictive de l'achat de M par W
@@ -760,6 +761,90 @@ def test_vendu_avant_sa_chute(bot, monkeypatch):
         assert (F in bot.p.positions) is not souple
         jouer(bot, monkeypatch, tx(1, 10**6, 0))
     assert "Raison : le coin vaut 280 SOL" in bot.messages[-1]
+
+
+def test_lancement_d_une_equipe(bot, monkeypatch, capsys):
+    """Un coin repéré dès son lancement : il a son plafond, sa cible, et personne à suivre pour le revendre."""
+    E = lancements.OUTIL
+    cle = f"{M}:{E}"
+    monkeypatch.setattr(c, "infos_token", lambda m: {**BON, "circSupply": 1e9, "decimals": 6, "audit": {
+        **BON["audit"], "topHoldersPercentage": 90}})
+    monkeypatch.setattr(c, "solde_token", None)                   # personne à qui demander s'il a encore le coin
+    bot.p.e["selection"]["traders"].append({
+        "wallet": E, "nom": "l'équipe du lundi et du jeudi", "resultat": "+40% par copie, à 60% près (20 coins)", "lanceur": True})
+    asyncio.run(bot.choisir_traders())
+    passe = c.lire_resultat(bot.p.fiche(E)["resultat"])
+    assert bot.p.chances(E) > 10 * c.chances(*passe)              # on n'en a pas étudié des milliers avant de la trouver
+
+    def acheter(valeur, il_y_a=780):
+        async def f():
+            bot.prix = valeur / 10**15 * c.LAMPORTS
+            assert await bot.copier_achat(E, {"mint": M, "prix": valeur / 10**15, "en_usd": False, "valeur": valeur,
+                                              "montant": "", "quantite": 1, "garde": 1}, time.time() - il_y_a)
+            await asyncio.sleep(0)
+        asyncio.run(f())
+        return cle in bot.p.positions
+
+    def controler(valeur):
+        bot.prix = valeur * (1 - c.FRAIS_POOL) / 10**15 * c.LAMPORTS
+
+        async def f():
+            await bot.surveiller_position(cle)
+            await asyncio.sleep(0)
+        asyncio.run(f())
+        return cle in bot.p.positions
+
+    async def vendre(raison):
+        vendu = await bot.revendre(cle, raison)
+        await asyncio.sleep(0)
+        return vendu
+    assert not acheter(lancements.PLAFOND + 1) and "coin déjà monté" in capsys.readouterr().out
+    assert lancements.PLAFOND > c.CAP_SOUPLE + 1 and acheter(c.CAP_SOUPLE + 1)
+    message, position = bot.messages[-1], bot.p.positions[cle]
+    assert ("Achat fictif de XYZ</b> : 0.1 SOL (10 $)\nLancé il y a 13 min par l&#x27;équipe du lundi et du jeudi\n"
+            "Prix : 7 fois celui de sa naissance. Liquidité" in message)
+    assert position["equipe"] is False and position["offre"] == 10**15 and bot.wallets() == {W}
+    position["ouvert"] -= lancements.DUREE - 60
+    assert controler(lancements.CIBLE - 1) and controler(lancements.PLANCHER + 1)         # ni assez monté, ni abandonné
+    assert not controler(lancements.CIBLE + 1) and "Raison : le coin vaut" in bot.messages[-1]
+    assert cle in bot.p.e["deja"]
+    for valeur, age, raison in (lancements.PLANCHER - 1, 60, "laissé tomber"), (200, lancements.DUREE + 1, "toujours pas arrivé"):
+        assert acheter(150)
+        bot.p.positions[cle]["ouvert"] -= age
+        assert not controler(valeur) and raison in bot.messages[-1]
+    assert acheter(150) and asyncio.run(vendre("parti sur le grand marché")) and "Raison : parti sur" in bot.messages[-1]
+    assert not asyncio.run(vendre("deux fois"))                   # déjà vendu
+    assert bot.p.e["traders"][E]["copies"] == 4 and "équipe du lundi et du jeudi : " in bot.bilan()
+
+
+def test_marche(bot, monkeypatch, tmp_path):
+    """Toutes les boucles sont lancées."""
+    monkeypatch.setattr(c, "ETAT", tmp_path / "copieur.json")
+    monkeypatch.setattr(c, "CLE", tmp_path / "cle")
+    lancees = []
+
+    async def sans_fin(boucle):
+        lancees.append(boucle.__qualname__)
+    monkeypatch.setattr(bot, "sans_fin", sans_fin)
+    asyncio.run(bot.marche())
+    assert "en marche, argent <b>fictif</b>" in bot.messages[0]
+    assert sorted(lancees) == [
+        "Copieur.boucle_avis", "Copieur.boucle_positions", "Copieur.boucle_recherche", "Copieur.boucle_traders",
+        "Copieur.boucle_veille", "Guetteur.boucle_coins", "Guetteur.boucle_naissances", "Telecommande.ecouter"]
+
+
+def test_lancements_en_plus_des_traders(bot, monkeypatch):
+    """L'équipe ne prend la place de personne, et n'est pas un wallet à surveiller. Mais elle passe aussi son essai."""
+    monkeypatch.setattr(c, "TRADERS_MAX", 1)
+    E, e = lancements.OUTIL, bot.p.e
+    e["selection"]["traders"].append({"wallet": E, "nom": "équipe", "resultat": "+40% par copie, à 60% près (20 coins)",
+                                      "lanceur": True})
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {W, E} and bot.wallets() == {W} and bot.p.lanceur(E) and not bot.p.lanceur(W)
+    assert "🧪" in bot.ligne(E) and not bot.p.approuve(E)
+    e["traders"][E] = {"copies": c.ESSAI_TRADER, "gagnantes": 0, "gain": -1.5, "parts": -15.0, "carres": 15.0}
+    asyncio.run(bot.choisir_traders())
+    assert bot.traders == {W}                                     # toutes ses copies ont tout perdu : écartée
 
 
 def test_equipe(monkeypatch):

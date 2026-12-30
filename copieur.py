@@ -39,6 +39,7 @@ sys.modules.setdefault("copieur", sys.modules[__name__])
 import argent  # noqa: E402
 import avis  # noqa: E402
 import chercheur  # noqa: E402
+import lancements  # noqa: E402
 import telecommande  # noqa: E402
 
 DOSSIER = Path(__file__).parent
@@ -163,6 +164,7 @@ RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de 
 # trader sur 2 000 est vraiment bon (+15 % par copie, à 10 % près), et chaque copie connue change ses chances. Vérifié
 # en jugeant 1 960 traders sur la moitié de leurs copies : l'autre moitié rapporte ce qui était annoncé.
 BONS = 1 / 2000
+BONS_EQUIPES = 1 / 100   # pour une équipe dont on achète les lancements : on en a étudié une dizaine, pas des milliers
 GAIN_BON = 0.02          # par copie, à la longue : il faut au moins ça pour le dire vraiment bon
 CHANCE_ESSAI = 0.01      # chances d'être vraiment bon qu'il faut pour être essayé en argent fictif
 CHANCE_MAX = 0.95        # même le meilleur passé ne dit pas si un trader, ou l'équipe dont il achète les coins, va changer
@@ -492,27 +494,27 @@ def gain_copie(p, actuel=0.0, hausse=ECART_ACHAT, baisse=ECART_VENTE):
     return recu - 1
 
 
-def niveaux():
+def niveaux(part_des_bons):
     """{gain moyen par copie : part des gros traders de fomo qui valent vraiment ça}"""
     def cloche(centre, en_dessous, au_dessus):
         parts = {n: math.exp(-((n - centre) / (en_dessous if n < centre else au_dessus)) ** 2 / 2)
                  for n in range(-70, 61)}
         return {n: part / sum(parts.values()) for n, part in parts.items()}
     bons = cloche(15, 10, 10)
-    return {n / 100: (1 - BONS) * part + BONS * bons[n] for n, part in cloche(-8, 20, 3).items()}
+    return {n / 100: (1 - part_des_bons) * part + part_des_bons * bons[n] for n, part in cloche(-8, 20, 3).items()}
 
 
-NIVEAUX = niveaux()
+NIVEAUX, NIVEAUX_EQUIPES = niveaux(BONS), niveaux(BONS_EQUIPES)
 
 
-def chances(copies, somme, carres):
+def chances(copies, somme, carres, parts=NIVEAUX):
     """Chances qu'un trader soit vraiment bon, c'est-à-dire qu'on gagne en le copiant longtemps, d'après ses copies
     passées : leur nombre, la somme de leurs gains et celle de leurs carrés."""
     moyenne = somme / copies if copies else 0
     # De combien ses gains varient : d'abord supposé d'après sa moyenne, puis mesuré de mieux en mieux.
     variance = (carres - somme * moyenne + 20 * (0.26 + 0.17 * moyenne)) / (copies + 20)
-    moyenne = min(max(NIVEAUX), max(min(NIVEAUX), moyenne))
-    poids = {n: part * math.exp(-copies * (moyenne - n) ** 2 / (2 * variance)) for n, part in NIVEAUX.items()}
+    moyenne = min(max(parts), max(min(parts), moyenne))
+    poids = {n: part * math.exp(-copies * (moyenne - n) ** 2 / (2 * variance)) for n, part in parts.items()}
     return sum(p for n, p in poids.items() if n > GAIN_BON) / sum(poids.values())
 
 
@@ -626,7 +628,7 @@ def offre_totale(t):
     return (t.get("circSupply") or 0) * 10 ** (t.get("decimals") or 0)
 
 
-def refus_token(t, sol, souple=False, prix=0):
+def refus_token(t, sol, souple=False, prix=0, plafond=CAP_SOUPLE):
     """Raison de ne pas acheter ce token, ou "" s'il passe. Donnée absente = refus. `sol` : dollars pour un SOL.
     `prix` : celui du trader, en SOL par unité.
     `souple` : le trader gagne sur des coins tout neufs, encore chez quelques wallets ou chez leur créateur. On les
@@ -648,7 +650,7 @@ def refus_token(t, sol, souple=False, prix=0):
         return "le créateur peut geler la revente"
     if souple:
         valeur = prix * offre_totale(t)
-        return f"coin déjà monté ({milliers(valeur * sol)} $)" if valeur > CAP_SOUPLE else ""
+        return f"coin déjà monté ({milliers(valeur * sol)} $)" if valeur > plafond else ""
     if createur > CREATEUR_MAX:
         return f"le créateur détient encore {createur:.0f} % des tokens"
     if gros is None:
@@ -816,7 +818,8 @@ class Portefeuille:
                 "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
                 "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
                 "offre": offre,
-                "equipe": None,  # pour le deuxième achat : [bloc de naissance, comptes de l'équipe], ou faux s'il n'en faut pas
+                # Pour le deuxième achat : [bloc de naissance, comptes de l'équipe], ou faux s'il n'en faut pas.
+                "equipe": False if self.lanceur(trader) else None,
                 "gardes": {trader: 1.0},  # part que chacun de ses wallets garde depuis notre dernière vente
                 "echecs": 0,     # cotations « aucune route » de suite
                 "absences": 0}   # contrôles de suite où le trader n'a plus le token
@@ -860,7 +863,8 @@ class Portefeuille:
     def chances(self, wallet):
         """Chances qu'il soit vraiment bon, d'après son passé, étudié avant de le suivre, et ses copies."""
         passe = lire_resultat(self.fiche(wallet).get("resultat", ""))
-        return min(CHANCE_MAX, chances(*map(sum, zip(passe, self.copies(wallet)))))
+        return min(CHANCE_MAX, chances(*map(sum, zip(passe, self.copies(wallet))),
+                                       parts=NIVEAUX_EQUIPES if self.lanceur(wallet) else NIVEAUX))
 
     def ecartes(self):
         """Ceux qui n'ont presque plus de chances d'être bons, ou dont les vraies copies perdent."""
@@ -883,6 +887,10 @@ class Portefeuille:
 
     def souple(self, wallet):
         return bool(self.fiche(wallet).get("souple"))
+
+    def lanceur(self, wallet):
+        """Pas un trader, mais une équipe dont on repère les coins dès leur lancement."""
+        return bool(self.fiche(wallet).get("lanceur"))
 
     def fiches(self):
         """Les traders conseillés, puis ceux que le bot essaie."""
@@ -1040,8 +1048,8 @@ class Copieur:
 
     def wallets(self):
         """Tous ceux des traders suivis, plus ceux dont on tient encore une position."""
-        return {w for t in self.traders for w in self.p.ses_wallets(t)} | {
-            w for p in self.p.positions.values() for w in p["gardes"]}
+        suivis = {w for t in self.traders for w in self.p.ses_wallets(t)}
+        return (suivis | {w for p in self.p.positions.values() for w in p["gardes"]}) - {lancements.OUTIL}
 
     def retenir(self, cle, resultat):
         self.vues[cle] = resultat
@@ -1266,7 +1274,8 @@ class Copieur:
                 # On le tient grâce à un autre de ses wallets : à la vente, on regardera les deux.
                 if any(p["gardes"].values()) and heure - p["ouvert"] <= RAPIDE:
                     p["gardes"].setdefault(wallet, 1.0)
-            reel = self.en_reel(wallet)
+            reel, lanceur = self.en_reel(wallet), self.p.lanceur(wallet)
+            neuf = lanceur or self.p.souple(wallet)
             retard = time.time() - heure
             raison = self.p.refus_achat(mint, wallet, reel)
             if retard > RETARD_MAX * 60:
@@ -1288,7 +1297,7 @@ class Copieur:
                         asyncio.to_thread(coter, mint, SOL, essai))
                     quantite = int(recu * (1 - GLISSEMENT))
                     hausse = mise / max(quantite, 1) / prix - 1
-                    raison = refus_token(infos, sol, self.p.souple(wallet), prix)
+                    raison = refus_token(infos, sol, neuf, prix, lancements.PLAFOND if lanceur else CAP_SOUPLE)
                     if not raison and ordre["valeur"] * (1 if ordre["en_usd"] else sol) < ACHAT_MIN:
                         raison = f"il n'a mis que {ordre['montant']}"
                     if not raison and hausse > HAUSSE_MAX:
@@ -1296,7 +1305,7 @@ class Copieur:
                     if not raison and net(retour * quantite / essai, frais) < mise * (1 - ALLER_RETOUR_MAX):
                         raison = "revente trop chère"
                     raison = raison or trop_cher(pret, mise, prix)
-                    if not raison and (tardif or retard > 60) and (
+                    if not raison and not lanceur and (tardif or retard > 60) and (
                             await asyncio.to_thread(solde_token, wallet, mint) < 0.97 * ordre["garde"]):
                         raison = "le trader a déjà commencé à revendre"
                 except SansRoute as e:
@@ -1313,7 +1322,7 @@ class Copieur:
                     print(f"Achat ignoré {mint} ({court(wallet)}) : {raison}", flush=True)
                 return True
             symbole = infos.get("symbol") or court(mint)
-            offre = offre_totale(infos) if self.p.souple(wallet) else 0
+            offre = offre_totale(infos) if neuf else 0
             if not reel:
                 self.p.acheter(mint, symbole, wallet, quantite, offre=offre)
             elif await self.ordre_reel(mint, pret, sens="achat", symbole=symbole, trader=wallet, offre=offre):
@@ -1322,13 +1331,15 @@ class Copieur:
             else:
                 return await self._achat_rate(mint, symbole)
         # Sans attendre Telegram : le trader a peut-être déjà revendu.
+        nom, il_y_a = radar.esc(self.p.nom(wallet)), duree(time.time() - heure)
         self.lancer(self.dire(
             f"🟢 <b>Achat {'en vrai' if reel else 'fictif'} de {radar.esc(symbole)}</b> : {mise:.4g} SOL"
-            f"{dollars(mise, self.sol_usd[1])}\n"
-            f"Comme {radar.esc(self.p.nom(wallet))}, qui a mis {ordre['montant']} "
-            f"il y a {duree(time.time() - heure)}\n"
-            f"Prix : {hausse:+.0%} par rapport au sien. "
-            f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>", silence=not reel))
+            f"{dollars(mise, self.sol_usd[1])}\n" + (
+                f"Lancé il y a {il_y_a} par {nom}\n"
+                f"Prix : {prix * (1 + hausse) * offre / lancements.NEUF:.0f} fois celui de sa naissance. " if lanceur else
+                f"Comme {nom}, qui a mis {ordre['montant']} il y a {il_y_a}\n"
+                f"Prix : {hausse:+.0%} par rapport au sien. ")
+            + f"Liquidité : {milliers(infos.get('liquidity') or 0)} $\n<code>{mint}</code>", silence=not reel))
         return True
 
     async def _achat_rate(self, mint, symbole, quoi="Achat"):
@@ -1378,6 +1389,11 @@ class Copieur:
             return False
         self._solder(cle, quantite, recu, raison)
         return True
+
+    async def revendre(self, cle, raison):
+        """Tout vendre, s'il n'est pas déjà vendu."""
+        async with self.verrou(jeton(cle)):
+            return cle in self.p.positions and await self._vendre(cle, 1, raison)
 
     async def _vendre_reel(self, mint, quantite, raison):
         """Trois essais de suite, car le prix peut s'effondrer. Ensuite, la surveillance recommence."""
@@ -1577,13 +1593,16 @@ class Copieur:
             return 0  # panne du service : on ne conclut rien
         p["echecs"] = 0
         valeur = cotation / LAMPORTS / (1 - FRAIS_POOL) / p["quantite"] * p.get("offre", 0)
-        if time.time() - p["ouvert"] > DUREE_MAX_J * 86400:
+        lanceur, age = self.p.lanceur(p["trader"]), time.time() - p["ouvert"]
+        raison = lancements.sortir(valeur, age) if lanceur else (
+            f"le coin vaut {CIBLE_SOUPLE} SOL, et ceux-là montent rarement plus haut" if valeur >= CIBLE_SOUPLE else "")
+        if age > DUREE_MAX_J * 86400:
             await self._vendre(cle, 1, f"coin gardé depuis plus de {DUREE_MAX_J:g} jours")
         elif self.valeurs[cle] >= GAIN_MAX * p["cout"]:
             await self._vendre(cle, 1, f"il vaut {GAIN_MAX} fois ce qu'il a coûté, je prends le gain")
-        elif valeur >= CIBLE_SOUPLE:
-            await self._vendre(cle, 1, f"le coin vaut {CIBLE_SOUPLE} SOL, et ceux-là montent rarement plus haut")
-        elif await self._trader_parti(cle):
+        elif raison:
+            await self._vendre(cle, 1, raison)
+        elif not lanceur and await self._trader_parti(cle):
             await self._vendre(cle, 1, "le trader n'a plus ce token")
         else:
             await self.suivre_vente(cle)
@@ -1732,13 +1751,14 @@ class Copieur:
         def rang(w):
             return self.p.approuve(w), self.p.chances(w) * (AVANTAGE if w in suivis else 1)
         possibles = conseilles - ecartes - {*e["endormis"]} | {t["wallet"] for t in e["trouves"]}
-        classement = sorted(sorted(possibles), key=rang, reverse=True)
+        lanceurs = {w for w in possibles if self.p.lanceur(w)}  # en plus des autres : il n'y a pas de wallet à surveiller
+        classement = sorted(sorted(possibles - lanceurs), key=rang, reverse=True)
         de_trop = [w for w in classement if self.p.souple(w)][SOUPLES_MAX:]  # seulement s'il reste des places
         choisis = set(([w for w in classement if w not in de_trop] + de_trop)[:TRADERS_MAX])
         for t in e["trouves"]:
             if t.get("essai", False) != (t["wallet"] in choisis):
                 t.update(essai=t["wallet"] in choisis, depuis=time.time())
-        self.traders = {*choisis, *manuels}
+        self.traders = {*choisis, *manuels, *lanceurs}
         # Un trader repris plus tard ne doit pas nous faire relire des mois de transactions.
         e["reperes"] = {w: r for w, r in e["reperes"].items() if w in self.wallets()}
         prouves = sorted(filter(self.p.approuve, self.traders))
@@ -1961,10 +1981,11 @@ class Copieur:
             personnes=self.personnes,
             suivis=lambda: {w for t in [*self.traders, *(t["wallet"] for t in self.p.e["selection"]["traders"]
                                                          + self.p.e["trouves"])] for w in self.p.ses_wallets(t)})
+        guetteur = lancements.Guetteur(self)
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (
-            self.boucle_traders, self.boucle_veille, self.boucle_avis, self.boucle_positions,
-            self.telecommande.ecouter, self.boucle_recherche)))
+            self.boucle_traders, self.boucle_veille, self.boucle_avis, self.boucle_positions, guetteur.boucle_naissances,
+            guetteur.boucle_coins, self.telecommande.ecouter, self.boucle_recherche)))
 
 
 AUCUN = "🔎 Aucun trader à copier en ce moment : je n'achète rien."
