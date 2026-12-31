@@ -206,10 +206,11 @@ def test_bons(tmp_path):
     c.apprendre([(A, E, 5), (C, "", 0)])
     assert c.bons() == ([(t, 10, .3, [A])], [B])
     c.bloc += k.SEMAINE + 3                               # les plus vieux sont oubliés
-    assert c.bons() == ([], []) and c.b.execute("SELECT COUNT(*) FROM adresses").fetchone() == (0,)
-    assert c.b.execute("SELECT COUNT(*) FROM liens").fetchone() == (2,)
+    def combien(table):
+        return c.b.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    assert c.bons() == ([], []) and (combien("copies"), combien("liens"), combien("adresses")) == (0, 2, 3)
     c.bloc += k.SEMAINE
-    assert c.bons() == ([], []) and c.b.execute("SELECT COUNT(*) FROM liens").fetchone() == (0,)
+    assert c.bons() == ([], []) and (combien("liens"), combien("adresses")) == (0, 0)
 
 
 def test_personnes(tmp_path, monkeypatch):
@@ -228,7 +229,7 @@ def test_personnes(tmp_path, monkeypatch):
     assert bon[1:] == (10, .19, [B, A]) and k.NOTE_MIN < bon[0] < k.NOTE_SEUL and not a_chercher
     assert bons((A, D, 5), (B, "", 0)) == ([], [])        # à lui seul, il lui faut une meilleure note
     assert bons((A, D, 5)) == ([], [B])
-    assert bons((A, D, 5), (B, E, 5), (E, D, 0))[0] == [bon]
+    assert bons((A, D, 5), (B, E, 5), (E, D, 0))[0] == [(*bon[:3], [B, A, E])]  # E n'a encore rien acheté : on le surveille
     assert bons((A, B, 5), (B, "", 0))[0] == [bon] == bons((B, A, 5))[0]  # l'un a payé l'autre
     assert bons((A, D, 5), (B, D, 5), (D, "", -1)) == ([], [])  # un guichet
     noter(c, C, [-.5] * 9, debut=5_000_020)               # un troisième wallet, qui perd
@@ -240,6 +241,25 @@ def test_personnes(tmp_path, monkeypatch):
     monkeypatch.setattr(k, "PAYES_MAX", 2)
     monkeypatch.setattr(k, "WALLETS_MAX", 1)
     assert bons((A, D, 5), (B, D, 5))[0] == []
+
+
+def test_prets(tmp_path, monkeypatch):
+    """Les wallets qu'une bonne personne n'a pas encore utilisés : les derniers payés d'abord, et pas ceux qui paient."""
+    c = k.Carnet(tmp_path / "carnet.db")
+    c.bloc = 5_000_100
+    noter(c, A, [.3] * 10)
+    noter(c, B, [-.3] * 3)                                # à quelqu'un d'autre
+    c.apprendre([(A, D, 1), (C, D, 1), (B, "", 1)])
+    c.bloc += 5
+    c.apprendre([(E, A, 1), (A, D, 1)])
+    ((*_, siens),), _ = c.bons()
+    assert siens == [A, E, C]
+    monkeypatch.setattr(k, "PRETS", 1)
+    ((*_, siens),), _ = c.bons()
+    assert siens == [A, E]
+    c.b.execute("DELETE FROM adresses WHERE adresse = ?", (E,))
+    ((*_, siens),), _ = c.bons()
+    assert siens == [A, C]                                # une adresse qu'on ne connaît pas ne sert à rien
 
 
 def test_depart(tmp_path):
@@ -262,9 +282,9 @@ def test_depart(tmp_path):
         c.apprendre([(M, E, 5), (C, D, 5), (E, "", 0)])
         assert c.b.execute("SELECT COUNT(*) FROM liens").fetchone() == (7,)
     ((_, *bon),), a_chercher = c.bons()
-    assert bon == [12, .3, [B, M, A]] and not a_chercher and k.cle(C) not in c.personnes()
+    assert bon == [12, .3, [B, M, A, E]] and not a_chercher and c.personnes().chef(k.cle(C)) is None
     c.apprendre([(B, "u" * 43, 5), (C, "u" * 43, 5)])     # et un autre compte la paie maintenant
-    assert len({c.personnes()[k.cle(x)] for x in (A, B, C, E, M)}) == 1
+    assert len({c.personnes().chef(k.cle(x)) for x in (A, B, C, E, M)}) == 1
     c.b.execute("DELETE FROM copies")
     c.commencer(f)
     assert c.bons() == ([], [])
@@ -333,13 +353,50 @@ def test_service(monkeypatch):
         list(s.blocs(20, 21, {}, {}))
 
 
+def b58(brut):
+    n, texte = int.from_bytes(brut, "big"), ""
+    while n:
+        n, reste = divmod(n, 58)
+        texte = k.ALPHABET[reste] + texte
+    return "1" * (len(brut) - len(brut.lstrip(b"\0"))) + texte
+
+
+def test_payeurs(monkeypatch):
+    """Le premier virement que chacun a reçu. Pas un trop petit, ni un échange de tokens, ni un wallet qui se paie lui-même."""
+    def bloc(numero, *virements, tokens=()):
+        return {"header": {"number": numero}, "tokenBalances": [*tokens], "instructions": [
+            {"transactionIndex": i, "accounts": [de, vers], "data": b58(b"\2\0\0\0" + round(sol * 1e9).to_bytes(8, "little"))}
+            for i, (de, vers, sol) in enumerate(virements)]}
+    demandes = []
+
+    def blocs(*x):
+        demandes.append(x)
+        return iter([
+            bloc(1, (D, A, .049), (A, A, 1), (E, B, .05), tokens=[
+                {"transactionIndex": 2, "preAmount": "7", "postAmount": "7"}]),
+            bloc(2, (D, A, 3), tokens=[{"transactionIndex": 0, "preAmount": None, "postAmount": "7"}]),
+            bloc(3, (C, A, .5), (D, B, 9)), {"header": {"number": 4}}])
+    s = k.Service()
+    monkeypatch.setattr(s, "blocs", blocs)
+    assert s.payeurs(1, 9, [A, B]) == {A: C, B: E}
+    (debut, fin, quoi, _), = demandes
+    assert (debut, fin, quoi["a1"]) == (1, 9, [A, B])
+
+
 class Faux:
     """Le service, avec un échange par bloc."""
     def __init__(self, tete):
         self.t, self.demandes, self.nes, self.marche, self.panne = tete, [], [], Marche(), None
+        self.liens, self.paie = [], {}
 
     def tete(self):
         return self.t
+
+    def payeurs(self, debut, fin, comptes):
+        self.liens.append((debut, fin, comptes))
+        if self.panne == "liens":
+            raise k.Panne("x")
+        return {x: self.paie[x] for x in comptes if x in self.paie}
 
     def naissances(self, debut, fin):
         self.demandes.append((debut, fin))
@@ -379,13 +436,40 @@ def test_programme(tmp_path, monkeypatch):
     monkeypatch.setattr(p.carnet, "apprendre", recus.append)
     monkeypatch.setattr(p.carnet, "bons", lambda: ([], [A]))
     (tmp_path / "debuts.txt").write_text(f"{A} {B} 5\n{B}  0\n{D}  -1\ntronq")
-    p.donner()                                            # une fois par heure
+    p.donner()                                            # trop tôt
     assert not recus
     p.liste = 0
     p.donner()
     assert recus == [[(A, B, 5), (B, "", 0), (D, "", -1)]]
     assert json.loads((tmp_path / "bons.json").read_text())["a_chercher"] == [A]
     assert k.Carnet(tmp_path / "carnet.db").bloc == p.carnet.bloc
+
+
+def test_relier(tmp_path, monkeypatch):
+    """Tous les dix minutes, qui a payé les wallets qu'on ne connaît pas encore, puis qui avait payé ceux-là."""
+    monkeypatch.setattr(k, "DEPART", tmp_path / "rien")
+    p = k.Programme(tmp_path)
+    p.service, c, fin = Faux(0), p.carnet, 5_000_100
+    p.service.paie, p.service.panne, c.bloc = {A: D, C: D, D: E, E: B}, "liens", fin
+    noter(c, A, [.3] * 10)
+    noter(c, C, [.3] * 10, debut=fin - 5)
+    c.apprendre([(M, "", 5), (N, "", -1)])                # ceux-là, on sait déjà
+    noter(c, "o" * 43, [.1], debut=fin - k.AVANT - 1)     # et celui-là, on l'a déjà cherché
+    noter(c, B, [.1], debut=fin - k.AVANT)
+    c.nouveaux = dict.fromkeys([A, M, "o" * 43, C, N, B])
+    with pytest.raises(k.Panne):
+        p.relier()
+    p.relier()                                            # trop tôt
+    assert p.service.liens == [(fin - k.AVANT, fin, [A, C, B])] and c.nouveaux
+    p.liens, p.service.panne, p.liste = 0, None, time.time()
+    p.relier()
+    assert p.liste == 0                                   # on refait la liste aussitôt
+    assert p.service.liens[1:] == [(fin - k.AVANT, fin, [A, C, B]), (fin - k.AVANT, fin, [D])] and not c.nouveaux
+    assert k.Carnet(tmp_path / "carnet.db").bons()[0] == [(*c.bons()[0][0][:3], [C, A, D])]
+    c.nouveaux = dict.fromkeys([A, M, C, N])
+    p.liens = 0
+    p.relier()                                            # plus rien à demander
+    assert len(p.service.liens) == 3
 
 
 def test_main(tmp_path, monkeypatch):

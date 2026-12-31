@@ -1999,7 +1999,9 @@ def rendre_la_memoire():
     """Un bloc de Solana pèse plusieurs mégaoctets. Sans ce réglage, chacun des quarante fils garderait pour lui la place du
     dernier qu'il a lu : 280 Mo en une heure, et le petit serveur n'en a que 512."""
     try:
-        ctypes.CDLL(None).mallopt(-3, 1 << 18)  # au-delà de 256 ko, tout est rendu au système dès que c'est lu
+        regler = ctypes.CDLL(None).mallopt
+        regler(-3, 1 << 18)  # au-delà de 256 ko, tout est rendu au système dès que c'est lu
+        regler(-8, 2)        # et pour le reste, deux réserves pour tous les fils, au lieu d'une chacun
     except (AttributeError, OSError, TypeError):
         pass  # ce n'est pas Linux
 

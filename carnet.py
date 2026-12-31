@@ -2,9 +2,12 @@
 
 C'est un programme à part, qui laisse toujours la place au bot. Un service gratuit lui envoie les échanges de tous les
 coins, avec quelques minutes de retard. Chaque achat est « copié » quatre secondes plus tard, au prix du moment, puis
-revendu avec les règles du bot. Chaque heure, il en tire la liste des personnes dont les sept derniers jours sont presque
-impossibles à expliquer par la chance. `preuves.py` les copie en direct, avec de l'argent fictif, et cherche qui a payé
-chaque wallet actif : c'est ainsi que l'on reconnaît une personne qui change souvent de wallet."""
+revendu avec les règles du bot. Plusieurs fois par heure, il en tire la liste des personnes dont les sept derniers jours
+sont presque impossibles à expliquer par la chance, et `preuves.py` les copie en direct, avec de l'argent fictif.
+
+Ces personnes changent souvent de wallet. Pour les reconnaître, on cherche qui a payé chacun : le même service le dit, si
+c'était dans l'heure qui précède, et `preuves.py` le demande à Solana pour les autres wallets actifs."""
+import bisect
 import fcntl
 import hashlib
 import heapq
@@ -17,6 +20,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from array import array
 from pathlib import Path
 
 DOSSIER = Path(__file__).parent
@@ -32,6 +36,7 @@ COURBE, BASSIN = 1, 2    # le marché d'un coin
 SERVICE = "https://portal.sqd.dev/datasets/solana-mainnet"
 ECHANGE = "0xe445a52e51cb9a1d"  # ce que ces deux programmes ajoutent à chaque échange
 NAISSANCE = "0x181ec828051c0777", "0xd6904cec5f8b31b4"  # les deux façons de créer un coin
+SYSTEME, VIREMENT = "1" * 32, "0x02000000"  # le programme qui envoie des SOL d'un compte à un autre
 DEBIT = 100_000          # octets par seconde, au plus : ce que ce service accorde
 PAUSE = 60               # secondes entre deux lectures, quand on est à jour
 LECTURE = 1500           # blocs lus à la fois, au plus
@@ -44,6 +49,7 @@ REGARD = 70              # le bot regarde ses positions toutes les quinze second
 JEUNE = 4157             # pas de copie sur le grand marché avant un quart d'heure
 SEMAINE = 7 * JOUR
 OUBLI = TROIS_H // 3     # un coin sans copie en cours, ni échange depuis une heure, est oublié
+AVANT = 12_500           # on cherche qui a payé un nouveau wallet dans les trois derniers quarts d'heure
 PERDU = 10_000           # trop de retard sur le marché (36 minutes) : le service ne donne vite que la dernière heure
 
 OFFRE = 10 ** 15         # unités d'un coin : un milliard, à six décimales
@@ -61,12 +67,16 @@ VENTE_MIN, RESTE_MIN, GAIN_MAX = 0.25, 0.20, 3  # les règles du bot (copieur.py
 
 NOTE_MIN, COPIES_MIN = 2.5, 10  # pour être une bonne personne : t de Student prudent, et coins copiés en sept jours
 NOTE_SEUL = 3            # et si on ne lui connaît qu'un wallet : la chance y est plus fréquente que chez une équipe
-GRAINE = 2, 5            # et pour qu'on étudie celle à qui est ce wallet
 COPIES_MAX = 700         # au-delà, c'est un robot
 WALLETS_MAX = 60         # et là, une plateforme
 PAYES_MAX = 25           # là aussi : elle paie ses clients
-LIER_MIN = 5             # copies en sept jours à partir desquelles on cherche qui a payé ce wallet
+LISTE = 1200             # secondes entre deux listes, au plus
+LIER = 600               # secondes entre deux recherches de ceux qui viennent de payer les nouveaux wallets…
+COMPTES, NIVEAUX = 2000, 2  # … pour tant de wallets par question, au plus ; puis on cherche qui a payé ces payeurs
+ENVOI = 0.05             # SOL : un plus petit virement ne dit pas à qui est un wallet
+LIER_MIN = 5             # copies en sept jours à partir desquelles le bot cherche lui-même qui a payé ce wallet
 A_CHERCHER = 2000        # wallets que le bot cherche à relier, au plus : les plus actifs d'abord
+PRETS = 20               # wallets qu'une bonne personne n'a pas encore utilisés, au plus : on les surveille aussi
 
 
 # ---------------------------------------------------------------- adresses
@@ -192,6 +202,7 @@ class Carnet:
             # Les coins où un robot de la plateforme fausse les prix, et leur naissance. On ne les note pas.
             "CREATE TABLE IF NOT EXISTS mayhem (coin TEXT PRIMARY KEY, ne INT);")
         self.coins, self.file, self.n, self.lignes = {}, [], 0, []
+        self.nouveaux = {}  # wallets qui viennent d'acheter, et dont on n'a pas encore cherché qui les a payés
         self.mayhem = {mint for mint, in self.b.execute("SELECT coin FROM mayhem")}
         self.bloc = self.lire("bloc", 0)
 
@@ -256,6 +267,7 @@ class Carnet:
             # Il en avait déjà ? Ce n'est pas un premier achat : la copie en cours continue, s'il y en a une.
             if avant <= (apres - avant) / 2 and sol >= ENTREE and copiable and qui not in c.createurs:
                 p = c.tenus[qui] = Copie(mint, bloc, c.prix)
+                self.nouveaux[qui] = True
                 self.plus_tard(bloc + RETARD, self.acheter, c, qui, p)
         elif p:
             vendu = 1 - apres / avant
@@ -347,61 +359,84 @@ class Carnet:
         self.b.execute("DELETE FROM liens WHERE quand < ?", (self.bloc - 2 * SEMAINE,))
         self.b.execute("DELETE FROM mayhem WHERE ne < ?", (self.bloc - 2 * JOUR,))
         self.mayhem = {mint for mint, in self.b.execute("SELECT coin FROM mayhem")}
-        self.b.execute("DELETE FROM adresses WHERE cle NOT IN (SELECT wallet FROM copies)")
+        self.b.execute("DELETE FROM adresses WHERE cle NOT IN (SELECT wallet FROM copies UNION SELECT cle FROM liens"
+                       " UNION SELECT payeur FROM liens)")
 
     def apprendre(self, debuts):
-        """Ce que le bot a trouvé : des lignes (compte, le premier qui l'a payé ou rien, depuis quand il sert). Une date
-        négative veut dire que ce compte est un guichet : il paie des gens qui n'ont rien à voir."""
+        """Des lignes (compte, le premier qui l'a payé ou rien, depuis quand il sert). Une date négative veut dire que ce
+        compte est un guichet : il paie des gens qui n'ont rien à voir."""
+        self.b.executemany("INSERT OR IGNORE INTO adresses VALUES (?,?)", [
+            (cle(x), x) for ligne in debuts for x in ligne[:2] if x])
         self.b.executemany("INSERT OR IGNORE INTO plateformes VALUES (?)", [(cle(x),) for x, _, date in debuts if date < 0])
         self.b.executemany("INSERT OR IGNORE INTO liens VALUES (?,?,?)", [
             (cle(x), cle(qui) if qui else 0, self.bloc) for x, qui, _ in debuts])
 
-    def personnes(self):
-        """{compte : la personne à qui il est}. Deux wallets payés par le même compte sont à la même personne, sauf si ce
-        compte en paie beaucoup : c'est alors une plateforme."""
-        chef = {}
+    def inconnus(self, comptes):
+        """Ceux dont on n'a pas encore cherché qui les a payés. Un wallet qui achetait déjà plus tôt a eu sa chance."""
+        return [x for x in comptes if not self.b.execute(
+            "SELECT 1 FROM liens WHERE cle = :x UNION ALL SELECT 1 FROM plateformes WHERE cle = :x"
+            " UNION ALL SELECT 1 FROM copies WHERE wallet = :x AND debut < :avant",
+            {"x": cle(x), "avant": self.bloc - AVANT}).fetchone()]
 
-        def trouver(x):
-            while chef.setdefault(x, x) != x:
-                chef[x] = chef[chef[x]]
-                x = chef[x]
-            return x
-        for x, payeur in self.b.execute(
-                "SELECT cle, payeur FROM liens WHERE payeur != 0 AND payeur NOT IN (SELECT cle FROM plateformes) AND payeur"
-                " NOT IN (SELECT payeur FROM liens GROUP BY payeur HAVING COUNT(*) > ?)", (PAYES_MAX,)):
-            chef[trouver(x)] = trouver(payeur)
-        return {x: trouver(x) for x in [*chef]}
+    def personnes(self):
+        """À qui est chaque compte. Deux wallets payés par le même compte sont à la même personne, sauf si ce compte en paie
+        beaucoup : c'est alors une plateforme."""
+        self.b.executescript("CREATE TEMP TABLE IF NOT EXISTS utiles (cle INT, payeur INT); DELETE FROM utiles;")
+        self.b.execute(
+            "INSERT INTO utiles SELECT cle, payeur FROM liens WHERE payeur != 0 AND payeur NOT IN (SELECT cle FROM plateformes)"
+            " AND payeur NOT IN (SELECT payeur FROM liens GROUP BY payeur HAVING COUNT(*) > ?)", (PAYES_MAX,))
+        personnes = Personnes(x for x, in self.b.execute("SELECT cle FROM utiles UNION SELECT payeur FROM utiles ORDER BY 1"))
+        for compte, payeur in self.b.execute("SELECT cle, payeur FROM utiles"):
+            personnes.unir(compte, payeur)
+        return personnes
 
     def bons(self):
         """[(t, copies, gain moyen, ses wallets)], de la meilleure preuve à la moins bonne, puis les wallets actifs dont on
         ne sait pas encore qui les a payés. Le bot les cherche tous, qu'ils gagnent ou qu'ils perdent : en ne cherchant que
         les gagnants, une ferme de mille wallets aurait l'air d'une petite équipe qui gagne toujours."""
         self.nettoyer()
-        qui, groupes, bons = self.personnes(), {}, []
-        for w, in self.b.execute("SELECT x FROM (SELECT cle AS x FROM liens UNION SELECT payeur FROM liens)"
-                                 " WHERE EXISTS (SELECT 1 FROM copies WHERE wallet = x)"):
-            groupes.setdefault(qui.get(w, w), []).append(w)
-        for personne in {qui.get(w, w) for w, n, s, q in self.b.execute(
-                "SELECT wallet, COUNT(*), SUM(gain), SUM(gain * gain) FROM copies GROUP BY wallet HAVING COUNT(*) BETWEEN ? AND ?",
-                (GRAINE[1], COPIES_MAX)) if note(n, s, q) >= GRAINE[0]}.union(p for p, l in groupes.items() if len(l) > 1):
-            wallets = groupes.get(personne, [personne])
-            if len(wallets) > WALLETS_MAX:
-                continue
-            trous = ",".join("?" * len(wallets))
-            premiers, derniers = {}, {}
-            for w, coin, debut, gain in self.b.execute(
-                    f"SELECT wallet, coin, debut, gain FROM copies WHERE wallet IN ({trous}) ORDER BY debut", wallets):
-                premiers.setdefault(coin, gain)
-                derniers[w] = debut
-            n, s, q = len(premiers), sum(premiers.values()), sum(g * g for g in premiers.values())
-            if COPIES_MIN <= n <= COPIES_MAX and note(n, s, q) >= (NOTE_MIN if len(wallets) > 1 else NOTE_SEUL):
-                noms = dict(self.b.execute(f"SELECT cle, adresse FROM adresses WHERE cle IN ({trous})", wallets))
-                bons.append((round(note(n, s, q), 2), n, round(s / n, 3),
-                             [noms[w] for w in sorted(derniers, key=lambda w: -derniers[w])]))  # le plus récent d'abord
-        return sorted(bons, key=lambda x: -x[0]), [x for x, in self.b.execute(
+        qui, bons = self.personnes(), {}
+        wallets, copies = (array("i", bytes(4 * len(qui.comptes))) for _ in range(2))  # de chaque personne
+        for w, n, s, q in self.b.execute("SELECT wallet, COUNT(*), SUM(gain), SUM(gain * gain) FROM copies GROUP BY wallet"):
+            if (p := qui.chef(w)) is not None:
+                wallets[p] += 1
+                copies[p] += n
+            elif COPIES_MIN <= n <= COPIES_MAX and note(n, s, q) >= NOTE_SEUL:
+                bons[-1, w] = [w]
+        for w, in self.b.execute("SELECT DISTINCT wallet FROM copies"):
+            if (p := qui.chef(w)) is not None and copies[p] >= COPIES_MIN and wallets[p] <= WALLETS_MAX:
+                bons.setdefault((p, 0), []).append(w)
+        for personne, siens in [*bons.items()]:
+            if bon := self.juger(siens):
+                bons[personne] = bon
+            else:
+                del bons[personne]
+        prets = {personne: [] for personne in bons}
+        for i, x in enumerate(qui.comptes):  # ses autres comptes : le prochain wallet y est peut-être
+            if (qui.racine(i), 0) in prets:
+                prets[qui.racine(i), 0] += self.b.execute(
+                    "SELECT MAX(quand), adresse FROM liens JOIN adresses USING (cle) WHERE cle = ? AND payeur != 0"
+                    " AND cle NOT IN (SELECT wallet FROM copies WHERE wallet = ?) GROUP BY cle", (x, x)).fetchall()
+        for personne, comptes in prets.items():
+            bons[personne][3].extend(x for _, x in sorted(comptes, reverse=True)[:PRETS])
+        return sorted(bons.values(), key=lambda x: -x[0]), [x for x, in self.b.execute(
             "SELECT (SELECT adresse FROM adresses WHERE cle = wallet) FROM copies WHERE wallet NOT IN (SELECT cle FROM liens)"
             " GROUP BY wallet HAVING COUNT(*) BETWEEN ? AND ? ORDER BY COUNT(*) DESC LIMIT ?",
             (LIER_MIN, COPIES_MAX, A_CHERCHER))]
+
+    def juger(self, wallets):
+        """Le résultat de cette personne, si sa preuve est assez bonne. Sur un même coin, seul son premier achat compte."""
+        trous = ",".join("?" * len(wallets))
+        premiers, derniers = {}, {}
+        for w, coin, debut, gain in self.b.execute(
+                f"SELECT wallet, coin, debut, gain FROM copies WHERE wallet IN ({trous}) ORDER BY debut", wallets):
+            premiers.setdefault(coin, gain)
+            derniers[w] = debut
+        n, s, q = len(premiers), sum(premiers.values()), sum(g * g for g in premiers.values())
+        if COPIES_MIN <= n <= COPIES_MAX and note(n, s, q) >= (NOTE_MIN if len(wallets) > 1 else NOTE_SEUL):
+            noms = dict(self.b.execute(f"SELECT cle, adresse FROM adresses WHERE cle IN ({trous})", wallets))
+            return round(note(n, s, q), 2), n, round(s / n, 3), [
+                noms[w] for w in sorted(derniers, key=lambda w: -derniers[w])]  # le plus récent d'abord
 
     def commencer(self, fichier=DEPART):
         """Reprend la semaine lue d'avance dans les archives, si on ne l'a pas déjà. Les comptes dont on n'a pas les copies n'y
@@ -424,6 +459,31 @@ class Carnet:
         self.noter("depart", fichier.stat().st_size)
         self.noter("bloc", self.bloc)
         self.b.commit()
+
+
+class Personnes:
+    """À qui est chaque compte. Il y en a des centaines de milliers : ces deux listes de nombres prennent dix fois moins de
+    mémoire qu'un dictionnaire, et le serveur en a peu."""
+    def __init__(self, comptes):
+        self.comptes = array("q", comptes)  # du plus petit au plus grand
+        self.chefs = array("i", range(len(self.comptes)))
+
+    def place(self, compte):
+        i = bisect.bisect_left(self.comptes, compte)
+        return i if i < len(self.comptes) and self.comptes[i] == compte else None
+
+    def racine(self, i):
+        while self.chefs[i] != i:
+            self.chefs[i] = i = self.chefs[self.chefs[i]]
+        return i
+
+    def chef(self, compte):
+        """Un numéro par personne, ou rien si on ne sait pas."""
+        i = self.place(compte)
+        return None if i is None else self.racine(i)
+
+    def unir(self, a, b):
+        self.chefs[self.racine(self.place(a))] = self.racine(self.place(b))
 
 
 def note(n, somme, carres):
@@ -525,6 +585,26 @@ class Service:
             {"tokenBalance": dict.fromkeys((
                 "transactionIndex", "preMint", "postMint", "preOwner", "postOwner", "preAmount", "postAmount"), True)})
 
+    def payeurs(self, debut, fin, comptes):
+        """{compte : le premier qui lui a envoyé des SOL entre ces deux blocs}. Si des tokens bougent aussi, c'est un échange,
+        et pas quelqu'un qui remplit un de ses wallets."""
+        trouves = {}
+        for bloc in self.blocs(debut, fin, {
+                "programId": [SYSTEME], "d4": [VIREMENT], "a1": comptes, "isCommitted": True, "transactionTokenBalances": True},
+                {"instruction": dict.fromkeys(("transactionIndex", "accounts", "data"), True),
+                 "tokenBalance": dict.fromkeys(("transactionIndex", "preAmount", "postAmount"), True)}):
+            echanges = {x["transactionIndex"] for x in bloc.get("tokenBalances", ()) if x["preAmount"] != x["postAmount"]}
+            for i in bloc.get("instructions", ()):
+                qui, compte = i["accounts"][:2]
+                if i["transactionIndex"] not in echanges and qui != compte and lire_virement(i["data"]) >= ENVOI:
+                    trouves.setdefault(compte, qui)
+        return trouves
+
+
+def lire_virement(donnees):
+    """Le nombre de SOL envoyés par cette instruction."""
+    return int.from_bytes(depuis_b58(donnees)[4:12], "little") / 1e9
+
 
 def lire_naissance(instruction):
     """(coin, ses créateurs, mayhem). La deuxième façon de créer un coin range ses comptes autrement, et dit s'il est
@@ -553,7 +633,7 @@ class Programme:
     def __init__(self, dossier):
         self.dossier, self.service, self.carnet = dossier, Service(), Carnet(dossier / "carnet.db")
         self.version, self.parent = empreinte(), os.getppid()
-        self.liste = 0  # heure de la dernière liste
+        self.liste = self.liens = 0  # heures de la dernière liste, et de la dernière recherche des payeurs
 
     def tour(self):
         """Lit la suite du marché. Vrai s'il en reste à lire."""
@@ -579,9 +659,26 @@ class Programme:
             carnet.ecrire()
         return fin < tete
 
+    def relier(self):
+        """Qui vient de payer les wallets qu'on voit pour la première fois ? Et qui avait payé ceux-là ? On cherche pour tous,
+        qu'ils gagnent ou qu'ils perdent. Beaucoup d'équipes ne se servent de chaque wallet qu'une fois ou deux, et le
+        remplissent juste avant : une question toutes les dix minutes suffit pour les reconnaître."""
+        if time.time() - self.liens < LIER:
+            return
+        self.liens = time.time()
+        carnet, comptes = self.carnet, [*self.carnet.nouveaux]
+        for _ in range(NIVEAUX):
+            if comptes := carnet.inconnus(comptes)[-COMPTES:]:
+                trouves = self.service.payeurs(carnet.bloc - AVANT, carnet.bloc, comptes)
+                carnet.apprendre([(compte, qui, 1) for compte, qui in trouves.items()])
+                comptes = [*{*trouves.values()}]
+        carnet.nouveaux.clear()
+        carnet.ecrire()
+        self.liste = 0  # une bonne personne a peut-être un wallet de plus : le bot doit le savoir tout de suite
+
     def donner(self):
-        """Écrit la liste pour le bot, une fois par heure."""
-        if time.time() - self.liste < 3600:
+        """Écrit la liste pour le bot."""
+        if time.time() - self.liste < LISTE:
             return
         self.carnet.apprendre(lire_debuts(self.dossier))
         bons, a_chercher = self.carnet.bons()
@@ -604,6 +701,7 @@ class Programme:
             suite = False
             try:
                 suite, panne = self.tour(), 0
+                self.relier()
             except Panne as e:
                 panne += 1
                 if panne in (3, 30, 300):

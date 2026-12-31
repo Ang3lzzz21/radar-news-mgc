@@ -297,21 +297,13 @@ def test_nouveau_wallet(jeu, monkeypatch):
 
 
 def test_vieux_wallet(jeu):
-    """Un vieux wallet n'est pas copié, un wallet dont on ne sait rien non plus. Mais on suit l'argent qu'ils envoient."""
+    """Un vieux wallet n'est ni copié ni surveillé, un wallet dont on ne sait rien non plus."""
     for depuis in time.time() - p.NEUF - 1, 0, None:
         jeu.q.debuts = {A: ("", depuis)} if depuis is not None else {}
         jeu.trade(A, sol=2)
         jeu.s.marche.soldes[A] = 0
-        assert not jeu.position and not jeu.refus
-    jeu.s.txs["envoi"] = envoi(A, C)
-    jeu.s.listes[A], jeu.s.bloc = [{"signature": "envoi", "slot": 2001}], 2002
-    jeu.s.lamports[A] -= 10 ** 9
-    jeu.regard()
-    jeu.s.trader = C
-    jeu.s.createur = B
-    jeu.trade(C, sol=2)
-    assert jeu.position["wallet"] == C and jeu.q.debuts[C][0] == A
-    assert "Suivis en ce moment : 1." in jeu.q.bilan()
+        assert not jeu.position and not jeu.refus and not jeu.s.questions
+    assert "Suivis en ce moment : 0." in jeu.q.bilan()
 
 
 @pytest.mark.parametrize("tx, attendu", [
@@ -476,15 +468,11 @@ def test_liste(jeu):
 
 def test_beaucoup_de_wallets(jeu):
     """Cent comptes par question, chacun son tour."""
-    jeu.suivre(*((3, [k.adresse(bytes([1, i] * 16))]) for i in range(130)))
+    wallets = [k.adresse(bytes([1, i] * 16)) for i in range(130)]
+    jeu.suivre(*((3, [w]) for w in wallets))
+    jeu.q.debuts = {w: ("", time.time()) for w in wallets}
     jeu.regard(2)
-    assert len({x for _, quoi in jeu.s.questions for x in quoi}) == 130 and len(jeu.s.questions) == 2
-    neufs = {*[*jeu.q.bons][:95]}
-    jeu.q.debuts = {w: ("", time.time()) for w in neufs}
-    jeu.s.questions.clear()
-    jeu.regard(8)                                                 # ceux qu'on peut copier reviennent plus vite
-    vus = [{*quoi} for _, quoi in jeu.s.questions]
-    assert all(vus[i] | vus[i + 1] >= neufs for i in range(7)) and len(set.union(*vus)) == 130
+    assert {x for _, quoi in jeu.s.questions for x in quoi} == {*wallets} and len(jeu.s.questions) == 2
 
 
 def test_peu_de_listes(jeu, monkeypatch):
@@ -494,16 +482,6 @@ def test_peu_de_listes(jeu, monkeypatch):
     jeu.trade(B, sol=1)
     assert [m for m, _ in jeu.s.questions].count("getSignaturesForAddress") == 1 and jeu.position
     assert jeu.refus == {"transaction introuvable": 1} and jeu.priorite > time.time()
-
-
-def test_derniere_liste(jeu, monkeypatch):
-    """Et la dernière est pour un wallet qu'on peut copier : pas pour voir à qui un vieux wallet envoie son argent."""
-    monkeypatch.setattr(p, "LISTES", 1)
-    jeu.q.debuts[B] = "", 0
-    jeu.trade(B, sol=1)
-    assert "getSignaturesForAddress" not in [m for m, _ in jeu.s.questions]
-    jeu.trade(A, sol=2)
-    assert jeu.position
 
 
 def test_serveur_en_retard(jeu):

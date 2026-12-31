@@ -193,13 +193,13 @@ Les vraiment bons sont très rares : il peut se passer des semaines entre deux t
 
 Sur le petit serveur, un deuxième programme, `carnet.py`, lit jour et nuit tous les échanges des coins nés sur pump.fun, grâce au service public et gratuit de [SQD](https://sqd.dev). Pour chaque wallet, il note ce que le bot aurait gagné ou perdu en copiant ses achats.
 
-1. Toutes les heures, il fait la liste des traders dont la dernière semaine, sur dix coins au moins, est presque impossible à expliquer par la chance.
-2. Les meilleurs changent souvent de wallet. Pour les reconnaître, le bot (`preuves.py`) cherche sur Solana qui a payé chaque wallet actif : deux wallets payés par le même compte sont à la même personne, sauf si c'est le compte d'une plateforme. Il cherche aussi pour les wallets qui perdent : sinon, une équipe qui a mille wallets n'en montrerait que les gagnants. Un trader dont on connaît plusieurs wallets est accepté un peu plus facilement qu'un wallet isolé : la chance y joue moins.
+1. Toutes les dix minutes environ, il refait la liste des traders dont la dernière semaine, sur dix coins au moins, est presque impossible à expliquer par la chance.
+2. Les meilleurs changent souvent de wallet. Pour les reconnaître, on cherche qui a payé chaque wallet : deux wallets payés par le même compte sont à la même personne, sauf si c'est le compte d'une plateforme. Beaucoup sont remplis juste avant de servir : le même service gratuit donne alors la réponse pour tous d'un seul coup. Pour les autres wallets actifs, le bot (`preuves.py`) le demande à Solana, un par un. On cherche aussi pour les wallets qui perdent : sinon, une équipe qui a mille wallets n'en montrerait que les gagnants. Un trader dont on connaît plusieurs wallets est accepté un peu plus facilement qu'un wallet isolé : la chance y joue moins.
 3. Le bot copie aussitôt leurs nouveaux achats, mais seulement ceux d'un **wallet tout neuf** (moins de huit jours). Les règles de vente sont les mêmes, avec **10 SOL fictifs à part**. Rien ne change pour le reste du bot, ni pour votre vrai argent.
 4. Le bilan montre ce que ces copies ont donné.
 
 - **Pourquoi seulement les wallets neufs** : sur trente jours relus, copier les vieux wallets de la même liste ne rapportait presque rien. Un vieux wallet qui vient de passer une bonne semaine a surtout eu de la chance ; ceux qui gagnent pour de bon en changent souvent.
-- **Pourquoi refaire la liste toutes les heures** : leurs bons jours durent peu. Une liste vieille d'un à trois jours rapporte environ deux fois moins.
+- **Pourquoi refaire la liste sans arrêt** : leurs bons jours durent peu. Une liste vieille d'un à trois jours rapporte environ deux fois moins.
 - **Ce que ça aurait donné** : sur trente jours relus de novembre et décembre 2026, en ne se servant à chaque instant que de ce que le bot aurait su, un millier de copies auraient rapporté 12 % en moyenne, avec 20 jours gagnants sur 30. Il faut en retirer environ deux points pour les frais du réseau. Mais cela dépend des semaines : sur sept autres jours, à la mi-novembre, il n'y avait presque personne à suivre, et les 18 copies auraient perdu 9 % en moyenne. C'est un calcul sur le passé ; l'argent fictif dira si cela continue.
 - **`listes/carnet.xz`** contient la semaine d'avant, lue dans les archives publiques de Solana, pour que le carnet ne parte pas de zéro.
 

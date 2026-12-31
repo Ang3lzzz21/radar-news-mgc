@@ -1,6 +1,6 @@
 """Copie en direct, avec de l'argent fictif à part, les personnes que le carnet du marché vient de trouver.
 
-`carnet.py` note en continu tous les wallets de pump.fun, et donne chaque heure la liste de ceux dont la dernière semaine
+`carnet.py` note en continu tous les wallets de pump.fun, et refait sans cesse la liste de ceux dont la dernière semaine
 est très difficile à expliquer par la chance. Leurs bons jours durent peu : une liste vieille d'un jour ou deux rapporte
 déjà deux fois moins. On copie donc leur premier achat de chaque coin en quelques secondes, et on revend comme eux.
 
@@ -27,7 +27,6 @@ PAUSE = 0.8              # secondes entre deux regards : Solana accepte quarante
 #                          en pose déjà vingt
 COMPTES = 100            # comptes par question
 COPIES = 20              # dont ceux de tant de copies, au plus : trois chacune
-AUTRES = 10              # et au moins tant de comptes qu'on ne copie pas, mais qui pourraient payer un nouveau wallet
 ORDRE = 1.5              # secondes : le temps qu'un vrai ordre passe
 LISTES = 4               # listes de transactions demandées en dix secondes, au plus : les autres sont pour les traders du bot
 ESSAIS = 0, 0.6, 1.2, 2.5  # secondes avant chaque recherche de la transaction d'un wallet qui vient de payer
@@ -176,7 +175,7 @@ class Preuves:
             await asyncio.sleep(600)
 
     def relire(self):
-        """La liste que le carnet refait chaque heure, avec les wallets que ces personnes ont ouverts depuis."""
+        """La dernière liste du carnet, avec les wallets que ces personnes ont ouverts depuis."""
         try:
             date = self.liste.stat().st_mtime
             if date != self.lue:
@@ -310,14 +309,11 @@ class Preuves:
             await asyncio.sleep(PAUSE)
 
     async def regarder(self):
-        """Une seule question : les comptes de nos copies, les wallets qu'on peut copier, puis autant que possible de ceux qui
-        pourraient en payer un nouveau, chacun son tour."""
+        """Une seule question : les comptes de nos copies, puis les wallets qu'on peut copier, chacun son tour."""
         self.tour += 1
         positions = {mint: [p["compte"], *p["coffres"]] for mint, p in self.tranche(self.e["positions"].items(), COPIES)}
         comptes = [x for liste in positions.values() for x in liste]
-        neufs = [w for w in self.bons if self.neuf(w)]
-        wallets = self.tranche(neufs, COMPTES - len(comptes) - AUTRES)
-        wallets += self.tranche({*self.bons} - {*neufs}, COMPTES - len(comptes) - len(wallets))
+        wallets = self.tranche([w for w in self.bons if self.neuf(w)], COMPTES - len(comptes))
         if not comptes and not wallets:
             return
         r = await asyncio.to_thread(c.rpc, "getMultipleAccounts", comptes + wallets, {
@@ -348,7 +344,7 @@ class Preuves:
         nouvelles = []
         for pause in ESSAIS:
             await asyncio.sleep(pause)
-            if not self.une_liste(not self.neuf(wallet)):  # la dernière est pour un wallet qu'on peut copier
+            if not self.une_liste():
                 continue
             self.bot.priorite = max(self.bot.priorite, time.time() + 5)  # la recherche de traders laisse la place
             try:
