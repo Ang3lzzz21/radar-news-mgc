@@ -40,7 +40,9 @@ GARDEES = 30 * 86400     # secondes pendant lesquelles on garde les résultats
 NEUF = 8 * 86400         # secondes : au-delà, un wallet n'est plus neuf…
 VIEILLES = 50            # … s'il avait déjà fait tant de transactions
 PAGE, PAGES = 1000, 12   # transactions par liste, et listes lues pour connaître le début d'un wallet
+REPERE = 6 * 3600        # secondes pendant lesquelles on garde le même repère d'il y a huit jours
 GUICHET = 86400          # secondes : un compte qui remplit une liste en si peu de temps est à une plateforme, ou à un robot
+ROBOT = GUICHET / 2      # et un wallet qui achète : là aussi, on ne le suivra pas
 RECENT = 15 * 86400      # secondes : un virement plus ancien ne dit plus à qui est un wallet
 PREMIERES = 4            # transactions où l'on cherche le premier virement, au plus
 ENVOI = 0.05             # SOL : un plus petit virement non plus
@@ -151,6 +153,7 @@ class Preuves:
         self.lues = {}     # {transaction déjà lue : son heure}
         self.en_cours = set()  # copies qu'on est en train d'acheter ou de vendre
         self.rates = 0     # débuts que Solana n'a pas voulu donner
+        self.huit_jours = 0, ""  # (heure où on l'a cherchée, une transaction quelconque d'il y a huit jours)
 
     def sauver(self):
         tmp = self.fichier.with_suffix(".tmp")
@@ -246,12 +249,10 @@ class Preuves:
     async def debut(self, compte, niveau=0):
         """Le premier qui l'a payé ces derniers jours, et l'heure de sa cinquantième transaction : c'est là qu'il a vraiment
         commencé à servir. Certains préparent leurs wallets un mois à l'avance, avec quelques transactions. Niveau zéro :
-        c'est un wallet qui achète, il a le droit d'être très actif."""
-        liste, options = [], {"commitment": "confirmed", "limit": PAGE}
+        c'est un wallet qui achète, il a le droit d'être plus actif."""
+        liste, avant = [], ""
         for _ in range(PAGES):
-            while time.time() < self.bot.priorite or not self.une_liste(LISTES // 2):  # tout le reste passe avant
-                await asyncio.sleep(1)
-            page = await asyncio.to_thread(c.rpc, "getSignaturesForAddress", compte, dict(options))
+            page = await self.signatures(compte, PAGE, avant)
             liste += [(s["blockTime"] or time.time(), s["signature"], s["err"]) for s in page]
             if len(page) < PAGE:
                 depuis = liste[-VIEILLES][0] if len(liste) >= VIEILLES else time.time()
@@ -262,12 +263,40 @@ class Preuves:
                     qui = qui or payeur(await asyncio.to_thread(c.rpc, "getTransaction", signature, {
                         "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1}), compte)
                 return qui, depuis
-            if niveau and liste[0][0] - liste[-1][0] < GUICHET:
+            duree = liste[0][0] - liste[-1][0]
+            if niveau and duree < GUICHET:
                 return "", -1
-            if liste[-VIEILLES][0] < time.time() - NEUF:
+            if liste[-VIEILLES][0] < time.time() - NEUF or duree < ROBOT:
                 break
-            options["before"] = page[-1]["signature"]
+            repere = "" if avant else await self.repere()
+            if repere and len(await self.signatures(compte, VIEILLES, repere)) == VIEILLES:
+                break  # il est vieux : inutile de lire ses milliers de transactions
+            avant = page[-1]["signature"]
         return "", 0
+
+    async def signatures(self, compte, nombre, avant):
+        """Ses dernières transactions avant celle-là. Tout le reste du bot passe d'abord."""
+        while time.time() < self.bot.priorite or not self.une_liste(LISTES // 2):
+            await asyncio.sleep(1)
+        return await asyncio.to_thread(c.rpc, "getSignaturesForAddress", compte, {
+            "commitment": "confirmed", "limit": nombre, **({"before": avant} if avant else {})})
+
+    async def repere(self):
+        """Une transaction quelconque d'il y a huit jours, ou rien. Solana veut bien partir d'elle pour lire l'histoire de
+        n'importe quel compte : une seule question dit alors s'il servait déjà."""
+        if time.time() - self.huit_jours[0] > REPERE:
+            self.huit_jours = time.time() - REPERE + 600, ""  # si Solana ne veut pas, on réessaiera dans dix minutes
+            try:
+                bloc = await asyncio.to_thread(c.rpc, "getSlot") - round(NEUF / 86400 * carnet.JOUR)
+                for bloc in range(bloc, bloc + 5):  # certains blocs n'existent pas
+                    r = await asyncio.to_thread(c.solana, "getBlock", bloc, {
+                        "transactionDetails": "signatures", "rewards": False, "maxSupportedTransactionVersion": 1})
+                    if signatures := (r.get("result") or {}).get("signatures"):
+                        self.huit_jours = time.time(), signatures[0]
+                        break
+            except c.ErreurApi:
+                pass
+        return self.huit_jours[1]
 
     # ------------------------------------------------ regarder leurs comptes
 

@@ -23,6 +23,7 @@ class Solana:
         self.mayhem, self.createur, self.questions, self.panne, self.jupiter = 0, C, [], (), VIEUX
         self.apres = lambda: None  # ce qui se passe juste avant que l'ordre du bot arrive
         monkeypatch.setattr(c, "rpc", self.rpc)
+        monkeypatch.setattr(c, "solana", self.lire_bloc)
         monkeypatch.setattr(c, "lire_transaction", lambda s: self.txs[s])
         monkeypatch.setattr(c, "infos_token", self.infos)
         monkeypatch.setattr(p, "ORDRE", 0)
@@ -79,14 +80,22 @@ class Solana:
     def coffres(self):
         return [k.adresse(k.octets(v.replace("V", "2").replace("W", "3"))) for v in COFFRES]
 
-    def rpc(self, methode, quoi, options, **_):
+    def lire_bloc(self, methode, bloc, options):
+        self.rpc(methode, bloc)
+        return {"error": "skipped"} if bloc % 2 else {"result": {"signatures": ["repère", "autre"]}}
+
+    def rpc(self, methode, quoi=None, options=None, **_):
         self.questions.append((methode, quoi))
         if methode in self.panne:
             raise c.ErreurApi("x")
+        if methode in ("getSlot", "getBlock"):
+            return 10 ** 9 + 1
         if methode == "getTransaction":
             return self.txs[quoi]
         if methode == "getSignaturesForAddress":
             liste = self.listes.get(quoi, [])
+            if options.get("before") == "repère":                 # une transaction de quelqu'un d'autre, il y a huit jours
+                liste = [s for s in liste if s["blockTime"] < time.time() - p.NEUF]
             debut = next((i + 1 for i, s in enumerate(liste) if s["signature"] == options.get("before")), 0)
             return liste[debut:debut + options["limit"]]
         assert methode == "getMultipleAccounts" and len(quoi) <= 100
@@ -316,16 +325,30 @@ def test_payeur(tx, attendu):
 
 
 @pytest.mark.parametrize("jours, neuf, questions", [
-    ([], True, 1), ([1] * 80, True, 1), ([1] * 60 + [9] * 40, True, 2), ([1] * 60 + [9] * 50, False, 2),
-    ([1] * 250 + [30] * 900, False, 3), ([1] * 900, False, 4), ([1] * 100, True, 2)])
+    ([], True, 1), ([1] * 80, True, 1), ([1] * 60 + [9] * 40, True, 3), ([1] * 60 + [9] * 50, False, 2),
+    ([0] * 60 + [1] * 200 + [30] * 900, False, 2), ([i / 150 for i in range(900)], False, 5),
+    ([i / 99 for i in range(100)], True, 3), ([9] * 900, False, 1), ([1] * 900, False, 1)])
 def test_age(jeu, monkeypatch, jours, neuf, questions):
-    """Neuf : il n'avait presque rien fait il y a huit jours. On ne lit que ce qu'il faut pour le savoir."""
+    """Neuf : il n'avait presque rien fait il y a huit jours. On ne lit que ce qu'il faut pour le savoir, et rien d'un robot."""
     monkeypatch.setattr(p, "PAGE", 100)
     monkeypatch.setattr(p, "PAGES", 4)
     monkeypatch.setattr(jeu.q, "une_liste", lambda reserve: True)
     jeu.s.listes[C] = [{"signature": str(i), "blockTime": time.time() - j * 86400, "err": "x"} for i, j in enumerate(jours)]
     jeu.q.noter(C, *asyncio.run(jeu.q.debut(C)))
-    assert jeu.q.neuf(C) == neuf and len(jeu.s.questions) == questions
+    assert jeu.q.neuf(C) == neuf and [m for m, _ in jeu.s.questions].count("getSignaturesForAddress") == questions
+
+
+def test_repere(jeu, monkeypatch):
+    """La même transaction sert pour tous les wallets pendant six heures. Sans elle, on lit tout."""
+    blocs = [("getSlot", None), *(("getBlock", 10 ** 9 + 1 - 8 * k.JOUR + i) for i in range(2))]
+    jeu.s.panne = "getSlot",
+    assert asyncio.run(jeu.q.repere()) == asyncio.run(jeu.q.repere()) == "" and jeu.s.questions == blocs[:1]
+    monkeypatch.setattr(p, "PAGE", 100)
+    jeu.s.listes[C] = [{"signature": str(i), "blockTime": time.time() - i * 3600, "err": "x"} for i in range(900)]
+    assert asyncio.run(jeu.q.debut(C)) == ("", 0) and jeu.s.questions[1:] == [("getSignaturesForAddress", C)] * 3
+    jeu.s.panne, jeu.s.questions[:] = (), []
+    jeu.q.huit_jours = time.time() - p.REPERE - 1, ""
+    assert asyncio.run(jeu.q.repere()) == asyncio.run(jeu.q.repere()) == "repère" and jeu.s.questions == blocs
 
 
 def test_premier_payeur(jeu, monkeypatch):
@@ -353,7 +376,7 @@ def test_guichet(jeu, monkeypatch):
     """Une plateforme a paye ce wallet : elle a trop d'activité pour qu'on la suive."""
     monkeypatch.setattr(p, "PAGE", 100)
     monkeypatch.setattr(jeu.q, "une_liste", lambda reserve: True)
-    jeu.s.listes[C] = [{"signature": str(i), "blockTime": time.time() - i, "err": None} for i in range(100)]
+    jeu.s.listes[C] = [{"signature": str(i), "blockTime": time.time() - 600 * i, "err": None} for i in range(100)]
     jeu.s.txs["99"] = envoi(A, C)
     assert asyncio.run(jeu.q.debut(C, 1)) == ("", -1) and asyncio.run(jeu.q.debut(C, 0))[0] == A
     jeu.q.noter(C, "", -1)
