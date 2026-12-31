@@ -1,1 +1,4 @@
 __pycache__/
+etat/copieur.tmp
+copieur.env
+*.pem
