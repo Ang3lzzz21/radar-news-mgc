@@ -185,8 +185,8 @@ class Carnet:
             "CREATE TABLE IF NOT EXISTS copies (wallet INT, coin INT, debut INT, fin INT, gain REAL,"
             " PRIMARY KEY (wallet, coin)) WITHOUT ROWID;"
             "CREATE TABLE IF NOT EXISTS adresses (cle INTEGER PRIMARY KEY, adresse TEXT);"
-            # Les comptes dont on sait qui les a payés en premier, ou dont on sait que ça ne nous apprendra rien.
-            "CREATE TABLE IF NOT EXISTS liens (cle INTEGER PRIMARY KEY, payeur INT, quand INT);"
+            # Les comptes dont on sait qui les a payés, ou dont on sait que ça ne nous apprendra rien : payeur zéro.
+            "CREATE TABLE IF NOT EXISTS liens (cle INT, payeur INT, quand INT, PRIMARY KEY (cle, payeur)) WITHOUT ROWID;"
             "CREATE TABLE IF NOT EXISTS plateformes (cle INTEGER PRIMARY KEY);"
             "CREATE TABLE IF NOT EXISTS notes (nom TEXT PRIMARY KEY, valeur);"
             # Les coins où un robot de la plateforme fausse les prix, et leur naissance. On ne les note pas.
@@ -354,7 +354,7 @@ class Carnet:
         négative veut dire que ce compte est un guichet : il paie des gens qui n'ont rien à voir."""
         self.b.executemany("INSERT OR IGNORE INTO plateformes VALUES (?)", [(cle(x),) for x, _, date in debuts if date < 0])
         self.b.executemany("INSERT OR IGNORE INTO liens VALUES (?,?,?)", [
-            (cle(x), cle(qui) if qui else None, self.bloc) for x, qui, _ in debuts])
+            (cle(x), cle(qui) if qui else 0, self.bloc) for x, qui, _ in debuts])
 
     def personnes(self):
         """{compte : la personne à qui il est}. Deux wallets payés par le même compte sont à la même personne, sauf si ce
@@ -367,8 +367,8 @@ class Carnet:
                 x = chef[x]
             return x
         for x, payeur in self.b.execute(
-                "SELECT cle, payeur FROM liens WHERE payeur NOT IN (SELECT cle FROM plateformes) AND payeur NOT IN (SELECT"
-                " payeur FROM liens WHERE payeur NOT NULL GROUP BY payeur HAVING COUNT(*) > ?)", (PAYES_MAX,)):
+                "SELECT cle, payeur FROM liens WHERE payeur != 0 AND payeur NOT IN (SELECT cle FROM plateformes) AND payeur"
+                " NOT IN (SELECT payeur FROM liens GROUP BY payeur HAVING COUNT(*) > ?)", (PAYES_MAX,)):
             chef[trouver(x)] = trouver(payeur)
         return {x: trouver(x) for x in [*chef]}
 
@@ -417,7 +417,7 @@ class Carnet:
         for personne in depart["personnes"]:  # le rang d'un de ces wallets, ou une clé
             comptes = [cles[x] if 0 <= x < len(cles) else x for x in personne]
             self.b.executemany("INSERT OR IGNORE INTO liens VALUES (?,?,?)", [
-                (x, avant, self.bloc) for x, avant in zip(comptes, [None, *comptes])])  # une chaîne, d'un compte à l'autre
+                (x, avant, self.bloc) for x, avant in zip(comptes, [0, *comptes])])  # une chaîne, d'un compte à l'autre
         self.b.executemany("INSERT OR IGNORE INTO plateformes VALUES (?)", [(x,) for x in depart["plateformes"]])
         self.b.executemany("INSERT OR IGNORE INTO copies VALUES (?,?,?,?,?)", [
             (cles[w], coins[m], debut, debut + duree, gain / 1000) for w, m, debut, duree, gain in depart["copies"]])

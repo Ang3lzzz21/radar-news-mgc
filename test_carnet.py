@@ -258,9 +258,13 @@ def test_depart(tmp_path):
     ((_, *bon),), a_chercher = c.bons()
     assert (c.bloc, bon, a_chercher) == (2000, [12, .3, [B, A]], [M])
     assert c.b.execute("SELECT COUNT(*) FROM liens").fetchone() == (4,)
-    c.apprendre([(M, E, 5), (C, D, 5)])                   # payé par un compte de cette personne ; C est déjà connu
+    for _ in range(2):                                    # payé par un compte de cette personne ; D est une plateforme
+        c.apprendre([(M, E, 5), (C, D, 5), (E, "", 0)])
+        assert c.b.execute("SELECT COUNT(*) FROM liens").fetchone() == (7,)
     ((_, *bon),), a_chercher = c.bons()
     assert bon == [12, .3, [B, M, A]] and not a_chercher and k.cle(C) not in c.personnes()
+    c.apprendre([(B, "u" * 43, 5), (C, "u" * 43, 5)])     # et un autre compte la paie maintenant
+    assert len({c.personnes()[k.cle(x)] for x in (A, B, C, E, M)}) == 1
     c.b.execute("DELETE FROM copies")
     c.commencer(f)
     assert c.bons() == ([], [])
