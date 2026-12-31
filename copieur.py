@@ -14,6 +14,7 @@ cle affiche la clé du wallet créé par le bot, pour en garder une copie.
 """
 import asyncio
 import base64
+import ctypes
 import html
 import http.client
 import io
@@ -40,6 +41,7 @@ import argent  # noqa: E402
 import avis  # noqa: E402
 import chercheur  # noqa: E402
 import lancements  # noqa: E402
+import preuves  # noqa: E402
 import telecommande  # noqa: E402
 
 DOSSIER = Path(__file__).parent
@@ -1010,6 +1012,7 @@ class Copieur:
         self.courrier = asyncio.Lock()  # les messages partent un par un, dans l'ordre
         self.telecommande = telecommande.Telecommande(self)
         self.chercheur = None
+        self.preuves = None  # les traders trouvés sur tout le marché, avec leur propre argent fictif
         self.priorite = 0   # heure jusqu'à laquelle la recherche laisse la place au bot
         self.wallet = None  # wallet du bot, pour le vrai argent
         self.ordres = 0     # vrais ordres en cours
@@ -1680,9 +1683,11 @@ class Copieur:
             await self.dire(self.bilan())
 
     def bilan(self):
-        reel = self.p.e["reel"]
-        return (self.bilan_reel() + "\n\n\n" if reel["lamports"] or reel["traders"] else "") + self.p.bilan(
-            self._valeurs(), sol=self.sol_usd[1])
+        reel, sol = self.p.e["reel"], self.sol_usd[1]
+        return "\n\n\n".join(x for x in (
+            self.bilan_reel() if reel["lamports"] or reel["traders"] else "",
+            self.p.bilan(self._valeurs(), sol=sol),
+            self.preuves.bilan(sol) if self.preuves else "") if x)
 
     def bilan_reel(self):
         return self.p.bilan(self._valeurs(), reel=True, sol=self.sol_usd[1])
@@ -1972,6 +1977,7 @@ class Copieur:
                 f"{MISE:g} à {MISE * (1 + DEUXIEME / PREMIER):g} SOL par coin.")
 
     async def marche(self):
+        rendre_la_memoire()
         # Assez de place pour que des lectures lentes ne retardent jamais une vente.
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(40))
         if CLE.exists():
@@ -1981,11 +1987,21 @@ class Copieur:
             personnes=self.personnes,
             suivis=lambda: {w for t in [*self.traders, *(t["wallet"] for t in self.p.e["selection"]["traders"]
                                                          + self.p.e["trouves"])] for w in self.p.ses_wallets(t)})
-        guetteur = lancements.Guetteur(self)
+        guetteur, self.preuves = lancements.Guetteur(self), preuves.Preuves(self)
         await self.dire(self.bonjour())
         await asyncio.gather(*(self.sans_fin(b) for b in (
             self.boucle_traders, self.boucle_veille, self.boucle_avis, self.boucle_positions, guetteur.boucle_naissances,
-            guetteur.boucle_coins, self.telecommande.ecouter, self.boucle_recherche)))
+            guetteur.boucle_coins, self.telecommande.ecouter, self.boucle_recherche, self.preuves.boucle_carnet,
+            self.preuves.boucle_debuts, self.preuves.boucle_veille)))
+
+
+def rendre_la_memoire():
+    """Un bloc de Solana pèse plusieurs mégaoctets. Sans ce réglage, chacun des quarante fils garderait pour lui la place du
+    dernier qu'il a lu : 280 Mo en une heure, et le petit serveur n'en a que 512."""
+    try:
+        ctypes.CDLL(None).mallopt(-3, 1 << 18)  # au-delà de 256 ko, tout est rendu au système dès que c'est lu
+    except (AttributeError, OSError, TypeError):
+        pass  # ce n'est pas Linux
 
 
 AUCUN = "🔎 Aucun trader à copier en ce moment : je n'achète rien."

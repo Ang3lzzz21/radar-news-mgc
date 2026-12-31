@@ -830,7 +830,11 @@ def test_marche(bot, monkeypatch, tmp_path):
     assert "en marche, argent <b>fictif</b>" in bot.messages[0]
     assert sorted(lancees) == [
         "Copieur.boucle_avis", "Copieur.boucle_positions", "Copieur.boucle_recherche", "Copieur.boucle_traders",
-        "Copieur.boucle_veille", "Guetteur.boucle_coins", "Guetteur.boucle_naissances", "Telecommande.ecouter"]
+        "Copieur.boucle_veille", "Guetteur.boucle_coins", "Guetteur.boucle_naissances", "Preuves.boucle_carnet",
+        "Preuves.boucle_debuts", "Preuves.boucle_veille", "Telecommande.ecouter"]
+    assert "Traders trouvés sur tout le marché" not in bot.bilan()
+    bot.preuves.bons, bot.preuves.debuts = {W: (3, W)}, {W: ("", time.time())}
+    assert bot.bilan().endswith("Suivis en ce moment : 1. Copies en cours : 0")
 
 
 def test_lancements_en_plus_des_traders(bot, monkeypatch):
