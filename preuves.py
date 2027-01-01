@@ -32,6 +32,12 @@ PAUSE = 0.8              # secondes entre deux regards : Solana accepte quarante
 COMPTES = 100            # comptes par question
 COPIES = 20              # dont ceux de tant de copies, au plus : trois chacune
 AUTRES = 20              # et de tant de wallets qui ne peuvent rien acheter pour l'instant, au moins
+VIDES = 10               # dont tant de poches vides
+POCHES = {carnet.SOL: 1, carnet.DOLLAR: 20}  # un trader sur six environ paie avec des SOL « emballés » ou des dollars, gardés
+#                          dans un compte à part : son wallet n'en montre rien. Voici ce que vaut leur plus petite unité, en
+#                          lamports (pour 50 $ par SOL : il s'agit seulement de voir qu'il a payé)
+ASSOCIES = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"  # le programme de Solana qui range les tokens de chacun…
+TOKENS = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"     # … et celui de ces tokens
 ORDRE = 1.5              # secondes : le temps qu'un vrai ordre passe
 ESSAI, JOURS_ESSAI, GAIN_ESSAI = 30, 3, 0.05  # copies fictives finies, jours différents, et gain moyen d'une copie : il faut
 #                          les trois pour les copier aussi avec du vrai argent
@@ -166,7 +172,8 @@ class Preuves:
         self.bouges = set()  # ceux qui ont dépensé quelque chose depuis, et qu'il faut relire
         self.profonds = set()  # ceux dont on a lu bien plus que les derniers
         self.heure = 0     # de la liste
-        self.lamports = {}  # {wallet : (bloc, ce qu'il avait)}
+        self.lamports = {}  # {wallet ou poche : (bloc, ce qu'il avait)}
+        self.poches, self.maitres = {}, {}  # {wallet : ses poches}, et {poche : (wallet, ce que vaut une unité)}
         self.tour = 0      # par quel wallet commence la prochaine question
         self.bloc = 0, 0   # (heure, bloc) de la dernière réponse prise en compte
         self.listes = []   # heures des dernières listes demandées
@@ -387,10 +394,13 @@ class Preuves:
         self.tour += 1
         positions = {mint: [p["compte"], *p["coffres"]] for mint, p in self.tranche(self.e["positions"].items(), COPIES)}
         comptes = [x for liste in positions.values() for x in liste]
-        prets, autres = [], []
+        prets, autres, vides = [], [], []
         for w in self.bons:
-            (prets if self.neuf(w) and self.argent(w) >= carnet.ENTREE else autres).append(w)
-        wallets = self.tranche(prets, COMPTES - len(comptes) - AUTRES)
+            neuf = self.neuf(w)
+            (prets if neuf and self.argent(w) >= carnet.ENTREE else autres).append(w)
+            for x in self.ses_poches(w) if neuf else ():
+                (prets if self.argent(x) >= carnet.ENTREE else vides).append(x)
+        wallets = self.tranche(prets, COMPTES - len(comptes) - AUTRES) + self.tranche(vides, VIDES)
         wallets += self.tranche(autres, COMPTES - len(comptes) - len(wallets))
         if not comptes and not wallets:
             return
@@ -400,26 +410,35 @@ class Preuves:
         if bloc < self.bloc[1] and time.time() - self.bloc[0] < 60:
             return  # serveur en retard sur un autre
         self.bloc = time.time(), bloc
-        etats = dict(zip(comptes + wallets, r["value"]))
-        for w in wallets:
-            vu, avant = self.lamports.get(w, (0, 0))[0], self.argent(w)
-            self.lamports[w] = bloc, etats[w]["lamports"] if etats[w] else 0
-            apres = self.argent(w)
+        etats, payeurs = dict(zip(comptes + wallets, r["value"])), {}
+        for x in wallets:
+            (w, unite), vu, avant = self.maitres.get(x, (x, 0)), self.lamports.get(x, (0, 0))[0], self.argent(x)
+            self.lamports[x] = bloc, nombre(etats[x], 64) * unite if unite else etats[x]["lamports"] if etats[x] else 0
+            apres = self.argent(x)
             if not vu:
                 continue
             if not self.neuf(w):
                 if avant - apres >= chercheur.ENVOI_MIN[0]:
                     self.bouges.add(w)
             elif avant - apres >= carnet.ENTREE or avant < carnet.ENTREE <= apres:  # il achète, ou vient d'être rempli
-                self.bot.lancer(self.chercher(w, vu, bloc))
+                payeurs[w] = min(vu, payeurs.get(w, vu))
+        for w, vu in payeurs.items():
+            self.bot.lancer(self.chercher(w, vu, bloc))
         for mint, liste in positions.items():
             p = self.e["positions"].get(mint)
             if p and mint not in self.en_cours and liste == [p["compte"], *p["coffres"]] and bloc >= p["bloc"]:
                 self.suivre(mint, p, [etats[x] for x in liste])
 
-    def argent(self, wallet):
+    def argent(self, compte):
         """Ce qu'il avait la dernière fois, en SOL. Jamais vu : on fait comme s'il en avait beaucoup, pour le regarder vite."""
-        return self.lamports[wallet][1] / c.LAMPORTS if wallet in self.lamports else 1e9
+        return self.lamports[compte][1] / c.LAMPORTS if compte in self.lamports else 1e9
+
+    def ses_poches(self, wallet):
+        """Les comptes où ce wallet garderait des SOL « emballés » et des dollars."""
+        if wallet not in self.poches:
+            self.poches[wallet] = [carnet.compte(ASSOCIES, *map(carnet.octets, (wallet, TOKENS, m))) for m in POCHES]
+            self.maitres.update((x, (wallet, unite)) for x, unite in zip(self.poches[wallet], POCHES.values()))
+        return self.poches[wallet]
 
     def tranche(self, tous, place):
         """Tous s'il y a la place, sinon chacun son tour."""

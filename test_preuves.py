@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import collections
 import json
 import time
 
@@ -21,7 +22,7 @@ class Solana:
 
     def __init__(self, monkeypatch):
         self.marche, self.bloc, self.txs, self.listes = Marche(), 1000, {}, {}
-        self.lamports = {A: 10 ** 10, B: 10 ** 10}
+        self.lamports, self.poches = {A: 10 ** 10, B: 10 ** 10}, {}
         self.mayhem, self.createur, self.questions, self.panne, self.jupiter = 0, C, [], (), VIEUX
         self.apres = lambda: None  # ce qui se passe juste avant que l'ordre du bot arrive
         monkeypatch.setattr(c, "rpc", self.rpc)
@@ -71,6 +72,8 @@ class Solana:
             ecrire(245, m.invisible * 1e9)
         elif x in COFFRES or x in self.coffres():
             ecrire(64, [m.tokens, m.sol * 1e9][(COFFRES if x in COFFRES else self.coffres()).index(x)])
+        elif x in self.poches:
+            ecrire(64, self.poches[x])
         elif x == COMPTE:
             ecrire(64, next((v for q, v in m.soldes.items() if q == self.trader), 0))
         else:
@@ -415,18 +418,35 @@ def test_relier_plus_tard(jeu, monkeypatch, cas):
 
 def test_reveil(jeu, monkeypatch):
     """Un wallet vide est regardé moins souvent. S'il vient d'être rempli, il a peut-être déjà acheté."""
-    monkeypatch.setattr(p, "AUTRES", 1)
-    monkeypatch.setattr(p, "COMPTES", 2)
+    monkeypatch.setattr(p, "AUTRES", 2)
+    monkeypatch.setattr(p, "VIDES", 1)
+    monkeypatch.setattr(p, "COMPTES", 3)
     jeu.s.lamports[A], jeu.s.lamports[C] = 10 ** 7, 0
     jeu.suivre((3.5, [A, B, C]))
     jeu.q.debuts[C] = "", time.time()
-    jeu.regard(8)
-    vus = [x for _, quoi in jeu.s.questions[4:] for x in quoi]
-    assert vus.count(B) == 4 and vus.count(A) == vus.count(C) == 2
+    jeu.regard(30)
+    vus = collections.Counter(x for _, quoi in jeu.s.questions[-12:] for x in quoi)
+    assert vus[B] == 12 and vus[A] == vus[C] == 6 and {vus[x] for w in (A, B, C) for x in jeu.q.ses_poches(w)} == {2}
     jeu.s.trade(A, sol=2)
     jeu.s.lamports[A] = 5 * 10 ** 9
     jeu.regard(2)
     assert jeu.position["wallet"] == A
+
+
+@pytest.mark.parametrize("monnaie, cent", [(0, 10 ** 8), (1, 6 * 10 ** 6)])
+def test_poche(jeu, monnaie, cent):
+    """Certains paient avec des SOL « emballés » ou des dollars, gardés dans un compte à part : leur wallet n'en montre rien."""
+    poche = jeu.q.ses_poches(A)[monnaie]
+    jeu.s.poches[poche] = 50 * cent
+    jeu.regard(2)
+    jeu.s.trade(A, sol=2)
+    jeu.s.lamports[A], jeu.s.poches[poche] = 10 ** 10, 30 * cent
+    jeu.regard()
+    assert jeu.position["wallet"] == A
+    jeu.s.lamports[A] -= 10 ** 9                                  # les deux baissent : une seule recherche
+    jeu.s.poches[poche] -= 10 * cent
+    jeu.regard()
+    assert [m for m, _ in jeu.s.questions].count("getSignaturesForAddress") == 1 + len(p.ESSAIS)
 
 
 def test_vieux_wallet(jeu):
@@ -610,8 +630,9 @@ def test_beaucoup_de_wallets(jeu):
     wallets = [k.adresse(bytes([1, i] * 16)) for i in range(130)]
     jeu.suivre(*((3, [w]) for w in wallets))
     jeu.q.debuts = {w: ("", time.time()) for w in wallets}
-    jeu.regard(2)
-    assert {x for _, quoi in jeu.s.questions for x in quoi} == {*wallets} and len(jeu.s.questions) == 2
+    jeu.regard(5)
+    poches = {x for w in wallets for x in jeu.q.ses_poches(w)}
+    assert {x for _, quoi in jeu.s.questions for x in quoi} == {*wallets} | poches and len(jeu.s.questions) == 5
 
 
 def test_peu_de_listes(jeu, monkeypatch):

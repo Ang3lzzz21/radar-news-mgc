@@ -27,7 +27,8 @@ DOSSIER = Path(__file__).parent
 DEPART = DOSSIER / "listes" / "carnet.xz"  # la dernière semaine, lue d'avance dans les archives de Solana
 
 SOL = "So11111111111111111111111111111111111111112"
-MONNAIES = {SOL, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+DOLLAR = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+MONNAIES = {SOL, DOLLAR, "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
             "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB"}
 LANCEMENT = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"  # pump.fun, où les coins naissent
 GRAND = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"      # PumpSwap, le grand marché où ils passent à 411 SOL
