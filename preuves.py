@@ -24,6 +24,8 @@ import copieur as c
 
 DEPART = 10.0            # SOL fictifs
 MISE = 0.1               # SOL par copie
+PERTE = 4                # mises : quelqu'un qui nous en a fait perdre autant n'est plus copié. C'est qu'il a changé, ou
+#                          qu'il sait qu'on le copie, et qu'il nous vend ses coins
 PAUSE = 0.8              # secondes entre deux regards : Solana accepte quarante de ces questions en dix secondes, et le bot
 #                          en pose déjà vingt
 COMPTES = 100            # comptes par question
@@ -497,8 +499,11 @@ class Preuves:
             return self.refuser("trop tard")
         if self.e["solde"] < MISE + c.FRAIS_ORDRE:
             return self.refuser("plus d'argent")
-        if self.connait(wallet, mint):
+        siens = [w for w, (_, qui) in self.bons.items() if qui == self.bons.get(wallet, (0, 0))[1]]
+        if self.connait(siens, mint):
             return self.refuser("déjà acheté avant")
+        if sum(x[1] for x in self.e["copies"] if x[5] in siens) <= -PERTE * MISE:
+            return self.refuser("il nous a trop fait perdre")
         self.en_cours.add(mint)
         try:
             grand = achat["marche"] == carnet.BASSIN
@@ -537,14 +542,13 @@ class Preuves:
         finally:
             self.en_cours.discard(mint)
 
-    def connait(self, wallet, mint):
-        """Cette personne a-t-elle déjà acheté ce coin, avec n'importe lequel de ses wallets ? Le carnet s'en souvient."""
-        siens = [carnet.cle(w) for w, (_, qui) in self.bons.items() if qui == self.bons.get(wallet, (0, 0))[1]]
+    def connait(self, siens, mint):
+        """Un de ces wallets a-t-il déjà acheté ce coin ? Le carnet s'en souvient."""
         try:
             b = sqlite3.connect(f"file:{self.dossier / 'carnet.db'}?mode=ro", uri=True, timeout=0.2)
             try:
                 return bool(b.execute(f"SELECT 1 FROM copies WHERE coin = ? AND wallet IN ({','.join('?' * len(siens))})",
-                                      (carnet.cle(mint), *siens)).fetchone())
+                                      (carnet.cle(mint), *map(carnet.cle, siens))).fetchone())
             finally:
                 b.close()
         except sqlite3.Error:

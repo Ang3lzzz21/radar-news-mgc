@@ -191,7 +191,8 @@ def test_achat_et_vente(jeu):
     ("il a déjà revendu", lambda s: setattr(s, "apres", lambda: s.marche.echange(A, part=1))),
     ("prix introuvable", lambda s: None),
     ("transaction introuvable", lambda s: setattr(s, "panne", ("getSignaturesForAddress",))),
-    ("déjà acheté avant", lambda s: None)])
+    ("déjà acheté avant", lambda s: None),
+    ("il nous a trop fait perdre", lambda s: None)])
 def test_refus(jeu, monkeypatch, raison, avant):
     avant(jeu.s)
     if raison == "prix introuvable":
@@ -208,8 +209,16 @@ def test_refus(jeu, monkeypatch, raison, avant):
         carnet = k.Carnet(jeu.dossier / "carnet.db")
         carnet.b.execute("INSERT INTO copies VALUES (?,?,1,2,.5)", (k.cle(B), k.cle(M)))
         carnet.b.commit()
+    if raison == "il nous a trop fait perdre":                     # avec un autre de ses wallets aussi
+        jeu.q.e["copies"] = [[1, x * p.MISE, 3, 1, 9, w, "m"] for x, w in ((-3, B), (-1, A), (5, C))]
     jeu.trade(A, sol=2, age=60 if raison == "trop tard" else 1)
     assert jeu.refus == {raison: 1} and not jeu.position and jeu.q.e["solde"] == p.DEPART
+
+
+def test_assez_bon(jeu):
+    jeu.q.e["copies"] = [[1, x * p.MISE, 3, 1, 9, w, "m"] for x, w in ((-4, B), (.5, A), (-9, C))]
+    jeu.trade(A, sol=2)
+    assert jeu.position
 
 
 def test_rien_a_copier(jeu):
