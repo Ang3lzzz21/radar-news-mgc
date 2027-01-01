@@ -9,6 +9,7 @@ import traceback
 
 import argent
 import copieur as c
+import preuves
 import radar
 
 COMMANDES = {
@@ -113,10 +114,14 @@ class Telecommande:
 
     def prouves(self):
         """Ceux qu'il copierait avec du vrai argent."""
-        return [w for w in sorted(self.bot.traders) if self.p.approuve(w)]
+        return [w for w in sorted(self.bot.traders) if self.p.approuve(w)] + (
+            [c.CARNET] if self.bot.preuves and self.bot.preuves.reussi() else [])
+
+    def minimum(self):
+        return c.DEPOT_CARNET if self.prouves() == [c.CARNET] else c.DEPOT_MIN
 
     def assez(self):
-        return self.p.argent_reel()[0] >= 0.9 * c.DEPOT_MIN  # son application a pu garder des frais au passage
+        return self.p.argent_reel()[0] >= 0.9 * self.minimum()  # son application a pu garder des frais au passage
 
     async def argent(self, _=""):
         if not c.SUR_SERVEUR:
@@ -127,7 +132,9 @@ class Telecommande:
                 "⏳ <b>Pas encore : garde ton argent.</b>\n"
                 "Aucun trader n'a prouvé qu'on gagne en le copiant. Je les essaie avec de l'argent fictif : il leur faut "
                 f"au moins {c.COPIES_REEL} copies, et {c.CHANCE_REEL:.0%} de chances d'être vraiment bon.\n"
-                "Je t'écris dès que l'un d'eux y arrive.")
+                f"Les 🧪, trouvés sur tout le marché, sont jugés ensemble : {preuves.ESSAI} copies au moins, sur "
+                f"{preuves.JOURS_ESSAI} jours, et {preuves.GAIN_ESSAI:+.0%} par copie en moyenne.\n"
+                "Je t'écris dès que c'est bon.")
             return
         if not self.bot.wallet:
             self.bot.wallet = await asyncio.to_thread(argent.Wallet, c.CLE)
@@ -141,7 +148,7 @@ class Telecommande:
                 "💰 <b>Mettre du vrai argent</b>\n"
                 "Envoie des SOL à cette adresse, sur le réseau Solana. Appuie dessus pour la copier :\n"
                 f"<code>{self.bot.wallet.adresse}</code>\n\n"
-                f"Il en faut au moins {await self.en_dollars(c.DEPOT_MIN)}. N'envoie que ce que tu acceptes de "
+                f"Il en faut au moins {await self.en_dollars(self.minimum())}. N'envoie que ce que tu acceptes de "
                 "perdre en entier : sur fomo, neuf wallets sur dix perdent de l'argent.\n"
                 "Je t'écris dès que je les reçois, et je n'achète rien sans ton OUI.")
         elif self.reel["etat"] == "pret":
@@ -160,7 +167,7 @@ class Telecommande:
                 "Écris <b>OUI</b> pour que je m'en serve." if self.reel["etat"] == "pause"
                 else "Je m'en servirai pour les prochains achats."))
         elif not self.assez():
-            await self.bot.dire(f"💰 {sol:.3g} SOL reçus, mais il en faut au moins {c.DEPOT_MIN:g} en tout pour commencer. "
+            await self.bot.dire(f"💰 {sol:.3g} SOL reçus, mais il en faut au moins {self.minimum():g} en tout pour commencer. "
                                 "Envoie le reste à la même adresse.")
         else:
             await self.essayer()
@@ -196,10 +203,13 @@ class Telecommande:
 
     async def demander(self):
         libre, _ = self.p.argent_reel()
+        carnet = "" if c.CARNET not in self.prouves() else (
+            f"Pour les 🧪, ce sera {await self.en_dollars(mise)}. " if (mise := self.p.mise_carnet()) else
+            f"C'est trop peu pour copier les 🧪 : il leur faut {c.DEPOT_CARNET:g} SOL en tout. ")
         await self.bot.dire(
             f"✅ <b>L'essai a marché</b> (il a coûté {self.reel.get('essai', 0):.4f} SOL).\n"
             f"Tu as {await self.en_dollars(libre)}. Je mettrai de {await self.en_dollars(self.p.mise_reelle(c.PREMIER))} à "
-            f"{await self.en_dollars(self.p.mise_reelle(c.PREMIER + c.DEUXIEME))} par coin, selon le risque. "
+            f"{await self.en_dollars(self.p.mise_reelle(c.PREMIER + c.DEUXIEME))} par coin, selon le risque. {carnet}"
             "J'arrête d'acheter si ton argent perd un tiers depuis son plus haut.\n\n"
             "Pour que je commence, écris <b>OUI</b>.\n\n"
             "/stop arrête les achats, /retirer te rend ton argent.\n"

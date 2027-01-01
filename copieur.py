@@ -158,6 +158,12 @@ PERTE_REELLE_MAX = 1 / 3  # part perdue depuis le plus haut : on n'achète plus 
 FRAIS_MAX = 0.05         # frais de réseau acceptés, en part de la mise
 ORDRES_RATES = 3         # essais avant d'abandonner un achat
 COPIES_REEL, CHANCE_REEL = 10, 2 / 3  # copies fictives, et chances d'être bon, avant de suivre un trader pour de vrai
+CARNET = "carnet"        # le nom commun, dans les comptes du vrai argent, des traders que preuves.py trouve sur tout le marché
+PART_CARNET, COPIES_CARNET = 0.03, 10  # part de son argent mise sur chacune de ces copies, et combien à la fois au plus : elles
+#                          perdent parfois toutes ensemble. Ainsi, de fin novembre à fin décembre, le pire passage aurait coûté
+#                          un cinquième de l'argent. Avec des mises d'un vingtième et sans limite, c'était plus de la moitié
+MISE_CARNET = 0.05       # SOL, au moins : en dessous, les frais mangeraient leur gain
+DEPOT_CARNET = 1         # donc SOL qu'il faut en tout pour ces copies-là
 
 RELECTURE_MAX = 10       # signatures sans intérêt (souvent du spam) avant de déplacer le repère
 
@@ -777,6 +783,14 @@ class Portefeuille:
     def mise_reelle(self, part=1):
         return round(max(MISE_REELLE_MIN, part * min(MISE_REELLE_MAX, PART_REELLE * self.argent_reel()[1])), 4)
 
+    def mise_carnet(self):
+        """Zéro s'il y en a déjà assez en cours, ou si une mise assez grosse pour payer ses frais pèserait trop lourd."""
+        total = self.argent_reel()[1]
+        if sum(p.get("carnet", False) for p in self.positions.values()) >= COPIES_CARNET:
+            return 0
+        mise = round(min(MISE_REELLE_MAX, max(MISE_CARNET, PART_CARNET * total)), 4)
+        return mise if mise <= 2 * PART_CARNET * total else 0
+
     def part(self, wallet):
         """Ce qu'on met au premier achat, par rapport à une mise normale."""
         return PREMIER if self.souple(wallet) else 1
@@ -790,7 +804,7 @@ class Portefeuille:
         mise = min(self.mise_reelle(DEUXIEME), round(libre - RESERVE, 4))
         return mise if mise >= MISE_REELLE_MIN and self.e["reel"]["gain_jour"] > -PERTE_JOUR_REELLE * total else 0
 
-    def refus_achat(self, mint, wallet, reel=False):
+    def refus_achat(self, mint, wallet, reel=False, mise=0):
         if self.tenues(mint, wallet) or reel and mint in self.positions:
             return "déjà en portefeuille"
         if self.e["deja"].get(f"{mint}:{self.qui(wallet)}", wallet) != wallet:
@@ -798,16 +812,17 @@ class Portefeuille:
         if sum(p["reel"] == reel for p in self.positions.values()) >= POSITIONS_MAX:
             return "trop de positions ouvertes"
         libre, total = self.argent_reel() if reel else (self.e["solde"], 0)
-        if libre < (self.mise_reelle(self.part(wallet)) + RESERVE if reel else MISE + FRAIS_ORDRE):
+        if libre < ((mise or self.mise_reelle(self.part(wallet))) + RESERVE if reel else MISE + FRAIS_ORDRE):
             return "solde insuffisant"
         # En fictif, pas de limite : l'essai doit aussi montrer la suite des mauvais jours.
         if reel and self.e["reel"]["gain_jour"] <= -PERTE_JOUR_REELLE * total:
             return "perte maximale du jour atteinte"
         return ""
 
-    def acheter(self, mint, symbole, trader, quantite, cout=None, offre=0, mise=MISE):
+    def acheter(self, mint, symbole, trader, quantite, cout=None, offre=0, mise=MISE, carnet=False):
         """`cout` : ce que l'achat a coûté en vrai. Sans lui, l'achat est fictif.
-        `offre` : combien d'unités du coin existent, pour un trader « souple »."""
+        `offre` : combien d'unités du coin existent, pour un trader « souple ».
+        `carnet` : c'est preuves.py qui l'a décidé, et qui dira quand revendre."""
         reel = cout is not None
         if not reel:
             cout = mise + FRAIS_ORDRE
@@ -819,9 +834,9 @@ class Portefeuille:
             self.positions[cle] = {
                 "symbole": symbole, "trader": trader, "quantite": int(quantite), "cout": cout,
                 "reel": reel, "mise": cout, "ouvert": time.time(), "gain": 0.0,
-                "offre": offre,
+                "offre": offre, "carnet": carnet,
                 # Pour le deuxième achat : [bloc de naissance, comptes de l'équipe], ou faux s'il n'en faut pas.
-                "equipe": False if self.lanceur(trader) else None,
+                "equipe": False if carnet or self.lanceur(trader) else None,
                 "gardes": {trader: 1.0},  # part que chacun de ses wallets garde depuis notre dernière vente
                 "echecs": 0,     # cotations « aucune route » de suite
                 "absences": 0}   # contrôles de suite où le trader n'a plus le token
@@ -845,7 +860,7 @@ class Portefeuille:
         self.e["ventes"] = [v for v in self.e["ventes"] if v[0] > time.time() - PERIODES[-1][1] * 86400] + [
             [time.time(), gain, p["reel"]]]
         if p["quantite"] <= 0:
-            s = compte["traders"].setdefault(self.qui(p["trader"]), {
+            s = compte["traders"].setdefault(CARNET if p.get("carnet") else self.qui(p["trader"]), {
                 "copies": 0, "gagnantes": 0, "gain": 0.0, "parts": 0.0, "carres": 0.0})
             s["copies"] += 1
             s["gagnantes"] += p["gain"] > 0
@@ -899,7 +914,7 @@ class Portefeuille:
         return self.e["selection"]["traders"] + [t for t in self.e["trouves"] if t.get("essai")]
 
     def nom(self, wallet):
-        return self.fiche(wallet)["nom"]
+        return "🧪 Trouvés sur tout le marché" if wallet == CARNET else self.fiche(wallet)["nom"]
 
     def ajouter(self, fiche):
         """Un trader trouvé par la recherche, ou un nouveau wallet d'un trader déjà connu, dont l'essai continue. Vrai si
@@ -1275,7 +1290,7 @@ class Copieur:
             for cle in self.p.tenues(mint, wallet):
                 p = self.p.positions[cle]
                 # On le tient grâce à un autre de ses wallets : à la vente, on regardera les deux.
-                if any(p["gardes"].values()) and heure - p["ouvert"] <= RAPIDE:
+                if any(p["gardes"].values()) and heure - p["ouvert"] <= RAPIDE and not p.get("carnet"):
                     p["gardes"].setdefault(wallet, 1.0)
             reel, lanceur = self.en_reel(wallet), self.p.lanceur(wallet)
             neuf = lanceur or self.p.souple(wallet)
@@ -1355,13 +1370,14 @@ class Copieur:
                               "le prix bouge trop vite. Ton argent n'a pas bougé."))
         return True
 
-    async def copier_vente(self, wallet, ordre, raison="le trader vend"):
+    async def copier_vente(self, wallet, ordre, raison="le trader vend", carnet=False):
+        """`carnet` : vu par preuves.py, qui suit lui-même les coins qu'il a achetés."""
         mint = ordre["mint"]
         async with self.verrou(mint):
             for cle in self.p.tenues(mint, wallet):
-                gardes = self.p.positions[cle]["gardes"]
-                if wallet in gardes:
-                    gardes[wallet] *= 1 - ordre["part"]
+                p = self.p.positions[cle]
+                if wallet in p["gardes"] and p.get("carnet", False) == carnet:
+                    p["gardes"][wallet] *= 1 - ordre["part"]
                     self.p.sauver()
                     await self.suivre_vente(cle, raison)
 
@@ -1458,7 +1474,8 @@ class Copieur:
         del reel["ordres"][cle]
         if o["sens"] == "achat":
             self.rates.pop(cle, None)
-            self.p.acheter(cle, o["symbole"], o["trader"], unites, cout=-recu, offre=o.get("offre", 0))
+            self.p.acheter(cle, o["symbole"], o["trader"], unites, cout=-recu, offre=o.get("offre", 0),
+                           carnet=o.get("carnet", False))
         elif o["sens"] == "vente":
             self._solder(cle, o["quantite"], recu, o["raison"])
         self.p.sauver()
@@ -1554,6 +1571,14 @@ class Copieur:
         if tout:
             self.valeurs.pop(cle, None)
         libre = self.p.argent_reel()[0] if p["reel"] else self.p.e["solde"]
+        if p.get("carnet"):  # il y en a des dizaines par jour : un seul message par copie, et sans sonner
+            if tout:
+                self.lancer(self.dire(
+                    f"{'✅' if p['gain'] > 0 else '🔴'} <b>Copie en vrai finie</b> : {p['gain']:+.4f} SOL"
+                    f"{dollars(p['gain'], self.sol_usd[1], '+')}, soit {p['gain'] / p['mise']:+.0%}\n"
+                    f"🧪 {radar.esc(symbole)}, gardé {duree(time.time() - p['ouvert'])}, comme {court(p['trader'])}. "
+                    f"Disponible : {libre:.3f} SOL", silence=True))
+            return
         self.lancer(self.dire(
             f"{'✅' if gain > 0 else '🔴'} <b>Vente {'en vrai' if p.get('reel') else 'fictive'} de "
             f"{radar.esc(symbole)}</b>{'' if tout else ' (en partie)'} : {gain:+.4f} SOL"

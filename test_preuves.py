@@ -118,7 +118,8 @@ class Jeu:
     def __init__(self, dossier, monkeypatch):
         monkeypatch.setattr(c, "ETAT", dossier / "copieur.json")
         self.s, self.taches, self.priorite, self.dossier = Solana(monkeypatch), [], 0, dossier
-        self.p, self.e, self.chercheur, self.lectures = self, {}, self, {}  # le bot, son portefeuille et sa recherche
+        self.p, self.chercheur, self.lectures, self.wallet = self, self, {}, None  # le bot, son portefeuille et sa recherche
+        self.e, self.messages = {"reel": {"etat": "eteint", "traders": {}}}, []
         monkeypatch.setattr(h, "PAUSE", 0)
         self.suivre((3.5, [A, B]))
         self.q = p.Preuves(self)
@@ -134,6 +135,9 @@ class Jeu:
 
     def lancer(self, coro):
         self.taches.append(coro)
+
+    async def dire(self, texte, silence=False):
+        self.messages.append(texte)
 
     def regard(self, n=1):
         async def tout():
@@ -637,7 +641,9 @@ def test_bilan(jeu):
     jeu.q.e["refus"] = {"trop tard": 2, "déjà trop monté": 5}
     texte = jeu.q.bilan(100)
     assert "Copies finies : 2, dont 1 gagnantes. En moyenne +10.0% par copie, soit +0.020 SOL (+2.00 $)" in texte
-    assert "illisibles : 2" in texte
+    assert "illisibles : 2" in texte and "il en faut 30, sur 3 jours, à +5% en moyenne" in texte
+    jeu.q.e["copies"] = [[86400 * (i % 3), .01, 3.2, 3, 60, A, M] for i in range(30)]
+    assert "il en faut" not in jeu.q.bilan(100)
 
 
 def test_boucles(jeu, monkeypatch):
@@ -671,3 +677,39 @@ def test_boucles(jeu, monkeypatch):
     with pytest.raises(Fini):
         asyncio.run(jeu.q.boucle_veille())
     assert pauses == [p.PAUSE] * 4
+
+
+def test_avec_du_vrai_argent(jeu, monkeypatch):
+    """Le vrai ordre part sans attendre, et la copie fictive paie le prix d'un peu plus tard. Ensuite, elle dit quand revendre."""
+    vrais, prix = [], []
+
+    async def noter(*x, **plus):
+        vrais.append((x[-1], plus))
+        prix.append(jeu.s.marche.prix)
+    monkeypatch.setattr(jeu.q, "reussi", lambda: True)
+    monkeypatch.setattr(jeu.q, "acheter_en_vrai", noter)
+    jeu.copier_vente, jeu.wallet = noter, "w"
+    jeu.trade(A, sol=2)
+    assert jeu.position["vrai"] == 0 and not vrais                # pas allumé
+    jeu.q.e.update(positions={}, deja={})
+    jeu.e["reel"]["etat"], fois = "actif", []
+
+    def apres():
+        fois.append(1)
+        if len(fois) == 2:
+            jeu.s.marche.echange(C, sol=5)
+    jeu.s.apres = apres
+    jeu.s.marche.soldes[A] = 0
+    jeu.trade(A, sol=2)
+    assert vrais[0][0]["mint"] == M and jeu.position["vrai"] == 1 and len(fois) == 2
+    assert jeu.position["quantite"] == pytest.approx(p.MISE * (1 - c.FRAIS_POOL) / jeu.s.marche.prix, rel=.01) and (
+        jeu.s.marche.prix > 1.1 * vrais[0][0]["prix"])
+    jeu.trade(A, part=.5)
+    assert vrais[1] == ({"mint": M, "part": pytest.approx(.5)}, {"carnet": True}) and jeu.position["vrai"] == pytest.approx(.5)
+    jeu.trade(A, part=1)
+    assert vrais[2] == ({"mint": M, "part": 1}, {"carnet": True}) and not jeu.position and len(vrais) == 3
+    jeu.q.e.update(deja={})
+    jeu.s.marche.soldes[A], jeu.s.apres = 0, lambda: setattr(jeu.s, "panne", ("getMultipleAccounts",)) if len(
+        vrais) == 4 else None                                     # Solana tombe en panne juste après notre vrai ordre
+    jeu.trade(A, sol=2)
+    assert len(vrais) == 4 and jeu.position["vrai"] == 1          # la copie fictive existe quand même : elle dira quand revendre

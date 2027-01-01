@@ -189,18 +189,19 @@ Sur le petit serveur ou un ordinateur, jour et nuit, sans clé ni abonnement : t
 
 Les vraiment bons sont très rares : il peut se passer des semaines entre deux trouvailles. `/traders`, sur Telegram, montre où il en est.
 
-### Il note aussi tout le marché, en argent fictif
+### Il note aussi tout le marché
 
 Sur le petit serveur, un deuxième programme, `carnet.py`, lit jour et nuit tous les échanges des coins nés sur pump.fun, grâce au service public et gratuit de [SQD](https://sqd.dev). Pour chaque wallet, il note ce que le bot aurait gagné ou perdu en copiant ses achats.
 
 1. Toutes les dix minutes environ, il refait la liste des traders dont la dernière semaine, sur dix coins au moins, est presque impossible à expliquer par la chance.
 2. Les meilleurs changent souvent de wallet. Pour les reconnaître, on cherche qui a payé chaque wallet : deux wallets payés par le même compte sont à la même personne, sauf si c'est le compte d'une plateforme. Beaucoup sont remplis juste avant de servir : le même service gratuit donne alors la réponse pour tous d'un seul coup. Pour les autres wallets actifs, le bot (`preuves.py`) le demande à Solana, un par un. On cherche aussi pour les wallets qui perdent : sinon, une équipe qui a mille wallets n'en montrerait que les gagnants. Un trader dont on connaît plusieurs wallets est accepté un peu plus facilement qu'un wallet isolé : la chance y joue moins. Et certaines équipes vident chaque wallet dans le suivant, parfois plusieurs fois par heure : le bot suit cet argent de compte en compte, jusqu'au wallet qui sert en ce moment.
-3. Le bot copie aussitôt leurs nouveaux achats, mais seulement ceux d'un **wallet tout neuf** (moins de huit jours). Il arrête d'en copier un dès que ses wallets lui ont fait perdre quatre mises. Les règles de vente sont les mêmes, avec **10 SOL fictifs à part**. Rien ne change pour le reste du bot, ni pour votre vrai argent.
-4. Le bilan montre ce que ces copies ont donné.
+3. Le bot copie aussitôt leurs nouveaux achats, mais seulement ceux d'un **wallet tout neuf** (moins de huit jours). Il arrête d'en copier un dès que ses wallets lui ont fait perdre quatre mises. Les règles de vente sont les mêmes, avec **10 SOL fictifs à part**.
+4. Le bilan (🧪) montre ce que ces copies ont donné.
+5. **Avec du vrai argent**, il faut d'abord que trente de ces copies fictives au moins, sur trois jours différents, aient rapporté 5 % en moyenne, frais compris. Le bot vous l'écrit ce jour-là. Si vous avez mis de l'argent et répondu OUI (voir plus bas), chaque copie fictive devient alors aussi un vrai achat, et c'est elle qui dit quand revendre. Il y en a beaucoup, donc un seul message par copie, sans sonnerie. Si elles ne gagnent plus, ou si trente vraies copies ont perdu, il revient tout seul à l'argent fictif.
 
 - **Pourquoi seulement les wallets neufs** : sur trente jours relus, copier les vieux wallets de la même liste ne rapportait presque rien. Un vieux wallet qui vient de passer une bonne semaine a surtout eu de la chance ; ceux qui gagnent pour de bon en changent souvent.
 - **Pourquoi refaire la liste sans arrêt** : leurs bons jours durent peu. Une liste vieille d'un à trois jours rapporte environ deux fois moins.
-- **Ce que ça aurait donné** : sur trente jours relus de novembre et décembre 2026, en ne se servant à chaque instant que de ce que le bot aurait su, un millier de copies auraient rapporté 12 % en moyenne, avec 20 jours gagnants sur 30. Il faut en retirer environ deux points pour les frais du réseau. Mais cela dépend des semaines : sur sept autres jours, à la mi-novembre, il n'y avait presque personne à suivre, et les 18 copies auraient perdu 9 % en moyenne. C'est un calcul sur le passé ; l'argent fictif dira si cela continue.
+- **Ce que ça aurait donné** : sur les 35 jours du 23 novembre au 28 décembre 2026, en ne se servant à chaque instant que de ce que le bot aurait su, 1 746 copies auraient rapporté 16 % en moyenne, avec 25 jours gagnants. Il faut en retirer environ deux points pour les frais du réseau. Une copie sur deux gagne, et une sur six perd plus de la moitié de sa mise. Mais cela dépend des semaines : celle du 3 au 9 décembre fait plus de la moitié du gain, et sans elle la moyenne est de 13 %. Sur sept autres jours, à la mi-novembre, il n'y avait presque personne à suivre, et les 18 copies auraient perdu 9 % en moyenne. C'est un calcul sur le passé ; l'argent fictif dira si cela continue.
 - **`listes/carnet.xz`** contient la semaine d'avant, lue dans les archives publiques de Solana, pour que le carnet ne parte pas de zéro.
 
 ### Fonctionnement
@@ -214,10 +215,10 @@ Sur le petit serveur, un deuxième programme, `carnet.py`, lit jour et nuit tous
 
 ### Vrai argent
 
-Tant qu'aucun trader n'a réussi son essai, il n'y a rien à envoyer : `/argent` répond « pas encore », et le bot vous écrit dès que l'un d'eux y arrive. Ensuite, tout se fait en lui écrivant sur Telegram :
+Tant qu'aucun trader n'a réussi son essai (ni les 🧪, jugés tous ensemble), il n'y a rien à envoyer : `/argent` répond « pas encore », et le bot vous écrit dès que c'est bon. Ensuite, tout se fait en lui écrivant sur Telegram :
 
 1. `/argent` : il crée son propre wallet et vous donne son adresse.
-2. Envoyez-y des SOL, sur le réseau Solana : 0,1 au minimum, et seulement ce que vous acceptez de **perdre en entier**.
+2. Envoyez-y des SOL, sur le réseau Solana : 0,1 au minimum (1 si seuls les 🧪 ont réussi leur essai), et seulement ce que vous acceptez de **perdre en entier**.
 3. Il vérifie tout avec un échange d'essai de 0,01 SOL, puis attend votre **OUI**. Sans lui, il n'achète rien.
 
 | Commande | Effet |
@@ -229,6 +230,7 @@ Tant qu'aucun trader n'a réussi son essai, il n'y a rien à envoyer : `/argent`
 | `/retirer` | revend tout et vous renvoie l'argent, après un petit envoi d'essai |
 
 - Chaque achat prend un dixième de l'argent, entre 0,02 et 1 SOL, et suit seulement les traders qui ont réussi leur essai. Pour les quatre traders liés, il se fait en deux fois (voir plus haut) : un vingtième avec le trader, puis trois vingtièmes si l'équipe n'a presque plus rien.
+- Pour les 🧪, chaque copie prend 3 % de l'argent, et il n'y en a jamais plus de dix à la fois : ces coins perdent parfois tous ensemble. Une mise fait au moins 0,05 SOL, sinon les frais mangent le gain : il faut donc avoir 1 SOL (environ 60 $) pour que le bot copie aussi ceux-là.
 - Si un cinquième de l'argent est perdu dans la journée, il attend le lendemain (minuit UTC). S'il en manque un tiers par rapport à son plus haut, gains encaissés compris, il s'arrête et vous demande : si les traders deviennent mauvais, une partie des gains est sauvée.
 - Les ordres passent par [Jupiter](https://developers.jup.ag/docs/swap/order-and-execute), sans abonnement. Chaque résultat est relu sur la blockchain : une panne ne fait ni acheter deux fois, ni oublier un achat.
 - **Avant de supprimer le serveur, faites `/retirer`** : la clé du wallet n'existe que là, et sans elle l'argent est perdu. `sudo copieur cle` l'affiche, pour en garder une copie. Si le serveur ne connaît pas encore cette commande (installé avant le 27 décembre 2026), tapez d'abord `sudo install -m 755 /opt/copieur/code/serveur.sh /usr/local/bin/copieur`.

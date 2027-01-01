@@ -8,7 +8,8 @@ Seuls les wallets tout neufs sont copiés. Sur trente jours relus dans les archi
 anciens presque rien : ceux qui gagnent vraiment changent souvent de wallet, alors qu'un vieux wallet qui vient de passer
 une bonne semaine a surtout eu de la chance. Pour les reconnaître d'un wallet à l'autre, on cherche qui les a payés.
 
-Ces essais ont leur propre argent et leurs propres chiffres : ils ne touchent à rien d'autre dans le bot."""
+Ces essais ont leur propre argent et leurs propres chiffres. Quand ils ont assez gagné, et si l'utilisateur a mis du vrai
+argent, chaque copie fictive devient aussi un vrai achat, et c'est elle qui dit quand revendre."""
 import asyncio
 import base64
 import collections
@@ -32,6 +33,8 @@ COMPTES = 100            # comptes par question
 COPIES = 20              # dont ceux de tant de copies, au plus : trois chacune
 AUTRES = 20              # et de tant de wallets qui ne peuvent rien acheter pour l'instant, au moins
 ORDRE = 1.5              # secondes : le temps qu'un vrai ordre passe
+ESSAI, JOURS_ESSAI, GAIN_ESSAI = 30, 3, 0.05  # copies fictives finies, jours différents, et gain moyen d'une copie : il faut
+#                          les trois pour les copier aussi avec du vrai argent
 LISTES = 4               # listes de transactions demandées en dix secondes, au plus : les autres sont pour les traders du bot
 ESSAIS = 0, 0.6, 1.2, 2.5  # secondes avant chaque recherche de la transaction d'un wallet qui vient de payer
 RETARD_MAX = 25          # secondes après l'achat du trader : c'est trop tard
@@ -506,26 +509,13 @@ class Preuves:
             return self.refuser("il nous a trop fait perdre")
         self.en_cours.add(mint)
         try:
-            grand = achat["marche"] == carnet.BASSIN
-            jeune, _ = await asyncio.gather(self.trop_jeune(mint, heure) if grand else asyncio.sleep(0),
-                                            asyncio.sleep(ORDRE))
-            if jeune:
-                return self.refuser("monté trop vite")
-            comptes = [*achat["coffres"], achat["compte"], carnet.courbe(mint), *([carnet.bassin(mint)] if grand else [])]
-            etats = dict(zip(comptes, await self.lire(comptes, bloc)))
-            courbe = etats[carnet.courbe(mint)]
-            achat["invisible"] = nombre(etats[comptes[-1]], 245, signe=True) if grand else 0
-            unites, sol = reserves(achat, [etats[x] for x in achat["coffres"]])
-            if not unites:
-                return self.refuser("vient de changer de marché")
-            if octets(courbe, 81, 82) != b"\0":
-                return self.refuser("un robot y fausse les prix")
-            if carnet.adresse(octets(courbe, 49, 81)) == wallet:
-                return self.refuser("il l'a créé")
-            if sol / unites / achat["prix"] > carnet.HAUSSE:
-                return self.refuser("déjà trop monté")
-            if nombre(etats[achat["compte"]], 64) <= achat["garde"] * (1 - carnet.VENTE_MIN):
-                return self.refuser("il a déjà revendu")
+            vrai = self.en_vrai()
+            raison, unites, sol = await self.examiner(wallet, achat, bloc, heure, 0 if vrai else ORDRE)
+            if raison:
+                return self.refuser(raison)
+            if vrai:
+                self.bot.lancer(self.acheter_en_vrai(wallet, achat))
+                unites, sol = await self.un_peu_apres(achat, bloc) or (unites, sol)
             self.e["solde"] -= MISE + c.FRAIS_ORDRE
             self.e["deja"] = {m: h for m, h in self.e["deja"].items() if time.time() - h < GARDEES} | {mint: time.time()}
             quantite = tokens_recus(MISE, unites, sol)
@@ -534,13 +524,47 @@ class Preuves:
                 "compte": achat["compte"], "marche": achat["marche"], "coffres": achat["coffres"],
                 "invisible": achat["invisible"], "bloc": bloc, "quantite": quantite, "entiere": quantite, "recu": 0.0,
                 "garde": achat["garde"],  # ce que le trader avait la dernière fois qu'on a regardé
-                "groupe": 1.0}            # part qu'il en garde depuis notre dernière vente
+                "groupe": 1.0,            # part qu'il en garde depuis notre dernière vente
+                "vrai": float(vrai)}      # part à garder de ce qu'on a acheté avec du vrai argent, ou zéro
             self.sauver()
             print(f"Preuves : {c.court(wallet)} achète {mint}, copié {time.time() - heure:.1f} s après", flush=True)
         except c.ErreurApi:
             self.refuser("prix introuvable")
         finally:
             self.en_cours.discard(mint)
+
+    async def examiner(self, wallet, achat, bloc, heure, pause):
+        """(raison de ne pas copier cet achat, unités du coin et SOL dans son marché), après cette pause."""
+        mint, grand = achat["mint"], achat["marche"] == carnet.BASSIN
+        jeune, _ = await asyncio.gather(self.trop_jeune(mint, heure) if grand else asyncio.sleep(0), asyncio.sleep(pause))
+        if jeune:
+            return "monté trop vite", 0, 0
+        comptes = [*achat["coffres"], achat["compte"], carnet.courbe(mint), *([carnet.bassin(mint)] if grand else [])]
+        etats = dict(zip(comptes, await self.lire(comptes, bloc)))
+        courbe = etats[carnet.courbe(mint)]
+        achat["invisible"] = nombre(etats[comptes[-1]], 245, signe=True) if grand else 0
+        unites, sol = reserves(achat, [etats[x] for x in achat["coffres"]])
+        raison = ""
+        if not unites:
+            raison = "vient de changer de marché"
+        elif octets(courbe, 81, 82) != b"\0":
+            raison = "un robot y fausse les prix"
+        elif carnet.adresse(octets(courbe, 49, 81)) == wallet:
+            raison = "il l'a créé"
+        elif sol / unites / achat["prix"] > carnet.HAUSSE:
+            raison = "déjà trop monté"
+        elif nombre(etats[achat["compte"]], 64) <= achat["garde"] * (1 - carnet.VENTE_MIN):
+            raison = "il a déjà revendu"
+        return raison, unites, sol
+
+    async def un_peu_apres(self, achat, bloc):
+        """Le marché de ce coin quand l'ordre arrive : c'est ce prix-là que paie la copie fictive."""
+        await asyncio.sleep(ORDRE)
+        try:
+            unites, sol = reserves(achat, await self.lire(achat["coffres"], bloc))
+        except c.ErreurApi:
+            return None
+        return (unites, sol) if unites else None
 
     def connait(self, siens, mint):
         """Un de ces wallets a-t-il déjà acheté ce coin ? Le carnet s'en souvient."""
@@ -562,6 +586,60 @@ class Preuves:
             except c.ErreurApi:
                 await asyncio.sleep(0.5)
         return True  # dans le doute, non
+
+    # ------------------------------------------------ avec du vrai argent
+
+    def reussi(self):
+        """Ces copies gagnent-elles assez pour y mettre du vrai argent ? Une fois que c'est oui, ça le reste tant qu'elles
+        gagnent encore : sinon, le bot changerait sans cesse d'avis. Mais si les vraies perdent, c'est non."""
+        copies, vraies = self.e["copies"], self.bot.p.e["reel"]["traders"].get(c.CARNET, {"copies": 0})
+        return (len(copies) >= ESSAI and len({x[0] // 86400 for x in copies}) >= JOURS_ESSAI
+                and sum(x[1] for x in copies) > (0 if self.e.get("reussi") else GAIN_ESSAI * MISE * len(copies))
+                and not (vraies["copies"] >= ESSAI and vraies["parts"] <= 0))
+
+    def juger(self):
+        """Prévient quand l'essai vient de réussir, ou quand ces copies ne gagnent plus."""
+        reussi = self.reussi()
+        if reussi == self.e.get("reussi", False):
+            return
+        self.e["reussi"] = reussi
+        gains, actif = [x[1] / MISE for x in self.e["copies"]], self.bot.p.e["reel"]["etat"] == "actif"
+        self.bot.lancer(self.bot.dire(
+            f"✅ <b>Les 🧪 traders trouvés sur tout le marché ont réussi leur essai</b> : "
+            f"{sum(gains) / len(gains):+.0%} par copie en moyenne, sur {len(gains)} copies fictives.\n" + (
+                "Je les copie maintenant aussi avec ton argent, avec de petites mises. /stop pour arrêter." if actif else
+                "C'est bon signe, pas une garantie : la suite est souvent moins bonne que l'essai.\n"
+                "Pour mettre de l'argent, si tu le veux, commence petit : /argent") if reussi else
+            "⚠️ <b>Les 🧪 traders trouvés sur tout le marché</b> ne gagnent plus assez : je ne les copie plus qu'avec de "
+            "l'argent fictif."))
+
+    def en_vrai(self):
+        return bool(self.bot.wallet) and self.bot.p.e["reel"]["etat"] == "actif" and self.reussi()
+
+    async def acheter_en_vrai(self, wallet, achat):
+        """Le même achat, avec l'argent de l'utilisateur. Si le trader revend avant que l'ordre passe, le verrou du coin fait
+        attendre notre vente : elle a lieu juste après."""
+        bot, mint = self.bot, achat["mint"]
+        async with bot.verrou(mint):
+            mise, ordre = bot.p.mise_carnet(), None
+            raison = bot.p.refus_achat(mint, wallet, True, mise) if mise else "pas assez d'argent, ou trop de copies en cours"
+            if not raison:
+                try:
+                    recu, ordre = await asyncio.to_thread(bot.devis_achat, mint, mise, True)
+                    # Avant les frais de la plateforme, comme le prix du trader.
+                    trop = mise * (1 - c.FRAIS_POOL) / max(recu, 1) / achat["prix"] > carnet.HAUSSE
+                    raison = "déjà trop monté" if trop else c.trop_cher(ordre, mise, achat["prix"])
+                except c.ErreurApi as e:
+                    raison = str(e)
+            if not raison and not self.en_vrai():  # l'utilisateur vient de tout arrêter
+                raison = "achats arrêtés"
+            # La copie fictive est notée juste après le départ de cet ordre. Si elle se revend déjà, il est trop tard.
+            if not raison and mint in self.e["deja"] and self.e["positions"].get(mint, {"vrai": 0})["vrai"] < 1:
+                raison = "il a déjà revendu"
+            if not raison and not await bot.ordre_reel(
+                    mint, ordre, sens="achat", symbole=c.court(mint), trader=wallet, carnet=True):
+                raison = "l'ordre n'est pas passé"
+        print(f"Vrai achat de {mint} : {raison or 'fait'}", flush=True)
 
     # ------------------------------------------------ revendre
 
@@ -585,18 +663,22 @@ class Preuves:
             self.vendre(mint, p, 1)
 
     def vendre(self, mint, p, part):
+        reste = p["quantite"] * (1 - part)
+        if reste < carnet.RESTE_MIN * p["entiere"]:
+            reste = 0
         self.en_cours.add(mint)
-        self.bot.lancer(self._vendre(mint, p, part))
+        self.bot.lancer(self._vendre(mint, p, reste))
+        garde, avant = reste / p["entiere"], p.get("vrai", 0)
+        if garde < avant:  # si la vente fictive est à refaire, la vraie ne part pas deux fois
+            p["vrai"] = garde
+            self.bot.lancer(self.bot.copier_vente(p["wallet"], {"mint": mint, "part": 1 - garde / avant}, carnet=True))
 
-    async def _vendre(self, mint, p, part):
+    async def _vendre(self, mint, p, reste):
         try:
             await asyncio.sleep(ORDRE)
             unites, sol = reserves(p, await self.lire(p["coffres"], p["bloc"]))
             if not unites:
                 return  # le prochain regard verra qu'il a changé de marché
-            reste = p["quantite"] * (1 - part)
-            if reste < carnet.RESTE_MIN * p["entiere"]:
-                reste = 0
             p["recu"] += sol_recus(p["quantite"] - reste, unites, sol)
             p["quantite"], p["groupe"] = reste, 1.0
             if not reste:
@@ -614,6 +696,7 @@ class Preuves:
             [time.time(), round(gain, 5), p["t"], round(p["attente"], 1), round(time.time() - p["ouvert"]), p["wallet"], mint]]
         del self.e["positions"][mint]
         self.bot.p.e["mouvement"] = True  # il y aura un bilan ce soir
+        self.juger()
         print(f"Preuves : {mint} revendu, {gain / MISE:+.0%}", flush=True)
 
     async def changer(self, mint, p):
@@ -647,6 +730,9 @@ class Preuves:
             gain = sum(x[1] for x in copies)
             lignes.append(f"Copies finies : {len(copies)}, dont {sum(x[1] > 0 for x in copies)} gagnantes. En moyenne "
                           f"{gain / len(copies) / MISE:+.1%} par copie, soit {gain:+.3f} SOL{c.dollars(gain, sol, '+')}")
+            if not self.reussi():
+                lignes.append(f"Pour le vrai argent, il en faut {ESSAI}, sur {JOURS_ESSAI} jours, "
+                              f"à {GAIN_ESSAI:+.0%} en moyenne")
         if manques := sum(self.e["refus"].get(raison, 0) for raison in MANQUES):
             lignes.append(f"Achats vus trop tard ou illisibles : {manques}")
         return "\n".join(lignes)

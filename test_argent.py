@@ -12,6 +12,7 @@ import pytest
 
 import argent as a
 import copieur as c
+import preuves as p
 from test_copieur import BON, M, USDC, W, WSOL, tx
 
 SOL = 10**9
@@ -216,8 +217,9 @@ def demarrer(banque, monkeypatch):
     liste.write_text(json.dumps({"date": 0, "marche": [{"wallet": W, "nom": "Toto", "resultat": "+9%", "verifie": True}]}))
     monkeypatch.setattr(c, "TRADERS", liste)
     monkeypatch.setattr(c, "SUR_SERVEUR", True)
-    monkeypatch.setattr(c, "CLE", banque.dossier / "etat" / "wallet.pem")
-    b = c.Copieur(c.Portefeuille(banque.dossier / "etat" / "copieur.json"))
+    monkeypatch.setattr(c, "ETAT", banque.dossier / "etat" / "copieur.json")
+    monkeypatch.setattr(c, "CLE", c.ETAT.with_name("wallet.pem"))
+    b = c.Copieur(c.Portefeuille(c.ETAT))
     b.messages, b.traders, b.t, b.sonneries = [], {W}, b.telecommande, 0
     if c.CLE.exists():
         b.wallet = a.Wallet(c.CLE)
@@ -865,3 +867,254 @@ def test_commandes(b, monkeypatch):
     assert "Toto" in ecrire(b, "/traders@monbot")[0] and "Je copie avec ton argent" in ecrire(b, "/argent")[0]
     monkeypatch.setattr(c, "SUR_SERVEUR", False)
     assert "que sur le petit serveur" in ecrire(b, "/argent")[0]
+
+
+# ---------------------------------------------------------------- les traders trouvés sur tout le marché
+
+PRIX = 1000 / SOL                                       # SOL pour une unité du coin M
+
+
+@pytest.fixture
+def equipes(b, monkeypatch):
+    """Le bot allumé avec 1 SOL, et trente-trois copies fictives qui ont gagné 10 % en moyenne, sur trois jours."""
+    monkeypatch.setattr(p, "ORDRE", 0)
+    q = b.preuves = p.Preuves(b)
+    q.e["copies"] = [[time.time() - 86400 * (i % 3), .01, 3, 2, 60, "x", "y"] for i in range(33)]
+    q.e["reussi"] = True
+
+    def acheter(wallet=W, prix=PRIX, garde=10**6, vrai=1.0):
+        """Ce que fait `Preuves.acheter` une fois l'achat accepté."""
+        q.e["positions"][M] = {"t": 3, "wallet": wallet, "ouvert": time.time(), "attente": 2, "compte": "c", "coffres": [],
+                               "bloc": 1, "quantite": 100.0, "entiere": 100.0, "recu": 0.0, "garde": garde, "groupe": 1.0,
+                               "vrai": vrai, "marche": 0, "invisible": 0}
+        b.lancer(q.acheter_en_vrai(wallet, {"mint": M, "prix": prix, "garde": garde}))
+
+    async def reserves(*_):
+        return [None]
+    monkeypatch.setattr(q, "lire", reserves)
+    monkeypatch.setattr(p, "reserves", lambda *_: (10**9, 1000.0))
+    q.copier, b.messages[:] = acheter, []
+    return q
+
+
+def faire(b, *actions):
+    """Lance ces actions l'une après l'autre, sans attendre qu'elles soient finies, puis attend tout."""
+    async def f():
+        for action in actions:
+            action()
+            await dormir(0)
+        while en_cours := [t for t in b.taches if not t.done()]:
+            await asyncio.gather(*en_cours)
+    asyncio.run(f())
+
+
+def test_equipe_en_vrai(b, banque, equipes, capsys):
+    """Un achat, deux ventes : les vrais comptes suivent la copie fictive, et un seul message, sans sonner."""
+    w, sonneries = b.wallet.adresse, b.sonneries
+    faire(b, equipes.copier)
+    v = b.p.positions[M]
+    assert v["carnet"] and v["equipe"] is False and juste(b, banque) and not b.messages
+    assert v["cout"] == pytest.approx(0.0508, abs=1e-4)                   # le minimum, et la caution du compte
+    banque.prix[M] = 2000.0
+    faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], .5))
+    assert juste(b, banque) and v["quantite"] == pytest.approx(25_000, abs=2) and not b.messages
+    assert equipes.e["positions"][M]["quantite"] == 50
+    surveiller(b)
+    assert v["quantite"] == pytest.approx(25_000, abs=2)                  # la surveillance ne revend rien de plus
+    faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], .9))    # il ne lui en reste presque plus : on vend tout
+    assert not b.p.positions and not equipes.e["positions"] and juste(b, banque) and b.sonneries == sonneries
+    texte, = b.messages
+    assert "✅ <b>Copie en vrai finie</b> : +0.049" in texte and "soit +97%" in texte and "comme " + c.court(W) in texte
+    assert b.p.e["reel"]["traders"][c.CARNET]["copies"] == 1 and W not in b.p.e["reel"]["traders"]
+    assert "🧪 Trouvés sur tout le marché : +0.049" in b.bilan() and banque.sol[w] == b.p.e["reel"]["lamports"]
+
+
+def test_equipe_vend_pendant_notre_achat(b, banque, equipes):
+    """Il revend alors que notre ordre est encore en route : on vend juste après l'avoir reçu."""
+    faire(b, equipes.copier, lambda: equipes.vendre(M, equipes.e["positions"][M], 1))
+    assert not b.p.positions and juste(b, banque) and len(banque.commandes) == 2
+
+
+def test_equipe_vente_a_refaire(b, banque, equipes, monkeypatch):
+    """La vente fictive rate : elle sera refaite, mais la vraie ne part pas deux fois."""
+    faire(b, equipes.copier)
+    q, lire = b.p.positions[M]["quantite"], equipes.lire
+
+    async def panne(*_):
+        raise c.ErreurApi("x")
+    monkeypatch.setattr(equipes, "lire", panne)
+    for _ in range(3):
+        faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], .5))
+        assert b.p.positions[M]["quantite"] == pytest.approx(q / 2, abs=1) and juste(b, banque)
+        assert equipes.e["positions"][M]["quantite"] == 100
+    monkeypatch.setattr(equipes, "lire", lire)
+    faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], .7))    # entre-temps, il en a encore vendu
+    assert b.p.positions[M]["quantite"] == pytest.approx(q * .3, abs=2)
+    assert equipes.e["positions"][M]["quantite"] == pytest.approx(30)
+    banque.incidents = ["refus"] * 3                                      # la vraie rate à son tour : la surveillance réessaie
+    faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], 1))
+    assert M in b.p.positions and M not in equipes.e["positions"] and juste(b, banque)
+    surveiller(b)
+    assert not b.p.positions and juste(b, banque)
+
+
+@pytest.mark.parametrize("raison, avant", [
+    ("déjà trop monté", lambda b, banque: banque.prix.update({M: 1200.0})),
+    ("frais de réseau trop élevés", lambda b, banque: setattr(banque, "priorite", 10**8)),
+    ("aucune route", lambda b, banque: banque.prix.update({M: None})),
+    ("l'ordre n'est pas passé", lambda b, banque: banque.incidents.append("refus")),
+    ("perte maximale du jour", lambda b, banque: b.p.e["reel"].update(gain_jour=-.3)),
+    ("solde insuffisant", lambda b, banque: b.p.positions.update(z={"reel": True, "cout": 99, "trader": "z", "mise": 99})),
+    ("achats arrêtés", lambda b, banque: b.p.e["reel"].update(etat="pause")),
+    ("il a déjà revendu", lambda b, banque: b.preuves.e["deja"].update({M: 1})),
+    ("trop de copies en cours", lambda b, banque: b.p.positions.update(
+        {str(i): {"reel": True, "carnet": True, "cout": 0, "trader": "z", "mise": 0} for i in range(10)})),
+    ("pas assez d'argent", lambda b, banque: b.p.e["reel"].update(lamports=SOL // 2))])
+def test_equipe_refusee(b, banque, equipes, monkeypatch, capsys, raison, avant):
+    avant(b, banque)
+    lamports = banque.sol[b.wallet.adresse]
+    monkeypatch.setattr(a, "plafond", lambda mise: {})
+    faire(b, lambda: equipes.copier(vrai=.5 if "revendu" in raison else 1.0))
+    assert raison in capsys.readouterr().out and M not in b.p.positions and not b.messages
+    assert banque.sol[b.wallet.adresse] == lamports and not banque.tokens.get((b.wallet.adresse, M))
+    faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], 1))     # rien à vendre en vrai
+    assert banque.sol[b.wallet.adresse] == lamports and not equipes.e["positions"]
+
+
+def test_equipe_apres_un_arret(b, banque, equipes, monkeypatch):
+    """Le serveur s'arrête en plein achat : au redémarrage, le coin est retrouvé, et suivi comme les autres."""
+    banque.incidents = ["arrêt"]
+    with pytest.raises(Arret):
+        faire(b, equipes.copier)
+    b2 = demarrer(banque, monkeypatch)
+    assert not b2.p.positions and b2.p.e["reel"]["ordres"][M]["carnet"]
+    surveiller(b2)
+    assert b2.p.positions[M]["carnet"] and b2.p.positions[M]["trader"] == W and juste(b2, banque)
+
+
+def test_equipe_et_trader_suivi(b, banque, equipes):
+    """Le même wallet est suivi des deux côtés : on n'achète qu'une fois, et sa vente n'est comptée qu'une fois."""
+    faire(b, equipes.copier)
+    q = b.p.positions[M]["quantite"]
+    jouer(b, banque, tx(**ACHAT))
+    assert b.p.positions[M]["quantite"] == q and len(b.p.positions) == 1
+    jouer(b, banque, tx(1, 10**6, 5 * 10**5))                             # vu par la veille des traders suivis : rien
+    assert b.p.positions[M]["quantite"] == q and b.p.positions[M]["gardes"] == {W: 1.0}
+    faire(b, lambda: equipes.vendre(M, equipes.e["positions"][M], .5))
+    assert b.p.positions[M]["quantite"] == pytest.approx(q / 2, abs=1) and juste(b, banque)
+
+
+def test_equipes_prouvees(banque, monkeypatch):
+    """Trente copies sur trois jours, et 5 % par copie : il le dit, et /argent s'ouvre. S'il ne gagne plus, il le dit aussi."""
+    b = demarrer(banque, monkeypatch)
+    del b.p.e["selection"]["traders"][0]["verifie"]
+    q = b.preuves = p.Preuves(b)
+    assert "garde ton argent" in ecrire(b, "/argent")[0]
+    assert "30 copies au moins, sur 3 jours, et +5% par copie" in b.messages[0]
+
+    def finir(n, gain, jours=3):
+        """Encore tant de copies finies."""
+        for i in range(n):
+            q.e["positions"]["m"] = {"recu": p.MISE * (1 + gain) + c.FRAIS_ORDRE, "t": 3, "attente": 2, "ouvert": 0,
+                                   "wallet": "w"}
+            faire(b, lambda: q.solder("m", q.e["positions"]["m"]))
+            q.e["copies"][-1][0] -= 86400 * (i % jours)
+    b.messages.clear()
+    finir(29, .2)
+    assert not q.reussi() and not b.messages
+    finir(1, .2)
+    assert q.reussi() and "ont réussi leur essai</b> : +20% par copie en moyenne, sur 30 copies" in b.messages[0]
+    assert "/argent" in b.messages[0] and len(b.messages) == 1
+    finir(30, -.18)                                                       # 1 % en moyenne : il garde son avis
+    assert q.reussi() and len(b.messages) == 1 and "Il en faut au moins 1 SOL" in ecrire(b, "/argent")[0]
+    banque.sol[b.wallet.adresse] = SOL // 2                                # les frais mangeraient de si petites mises
+    surveiller(b)
+    assert "il en faut au moins 1 en tout" in b.messages[-1]
+    banque.sol[b.wallet.adresse] = SOL
+    surveiller(b)
+    assert "Pour les 🧪, ce sera 0.05 SOL" in b.messages[-1]
+    assert "Je copie en vrai : 🧪 Trouvés sur tout le marché" in ecrire(b, "OUI")[0] and q.en_vrai()
+    b.messages.clear()
+    finir(10, -.5)
+    assert not q.reussi() and not q.en_vrai() and "ne gagnent plus assez" in b.messages[0] and len(b.messages) == 1
+    q.e["copies"] = [[86400 * 400, .03, 3, 2, 60, "x", "y"]] * 40         # un seul jour : ce n'est pas une preuve
+    assert not q.reussi()
+    q.e["copies"] += [[86400 * i, .03, 3, 2, 60, "x", "y"] for i in (401, 402)]
+    assert q.reussi() and q.en_vrai()
+    b.p.e["reel"]["traders"][c.CARNET] = {"copies": 30, "parts": -.1}     # avec du vrai argent, elles perdent
+    assert not q.reussi() and not q.en_vrai()
+
+
+def test_trop_peu_pour_les_equipes(banque, monkeypatch):
+    """Un trader prouvé, les 🧪 aussi, mais peu d'argent : il le dit, et commence avec le trader."""
+    b = demarrer(banque, monkeypatch)
+    b.preuves = p.Preuves(b)
+    monkeypatch.setattr(b.preuves, "reussi", lambda: True)
+    assert "Il en faut au moins 0.1 SOL" in ecrire(b, "/argent")[0]
+    banque.sol[b.wallet.adresse] = SOL // 2
+    surveiller(b)
+    assert "C'est trop peu pour copier les 🧪 : il leur faut 1 SOL en tout" in b.messages[-1]
+
+
+@pytest.mark.parametrize("sol, mise", [(.8, 0), (.84, .05), (1, .05), (2, .06), (10, .3), (100, 1)])
+def test_mise_des_equipes(b, sol, mise):
+    """Trois pour cent de l'argent, entre 0,05 et 1 SOL, mais jamais plus de six pour cent."""
+    b.p.e["reel"]["lamports"] = sol * SOL
+    assert b.p.mise_carnet() == mise
+
+
+def test_equipe_du_debut_a_la_fin(banque, monkeypatch):
+    """Les deux faux mondes réunis, sans rien remplacer dans le bot : le trader achète, double, vend la moitié, puis
+    le reste."""
+    import test_carnet
+    import test_preuves
+    A, COIN, solana, rpc, lire, recu = test_carnet.A, test_carnet.M, c.solana, c.rpc, c.lire_transaction, banque.recu
+    s = test_preuves.Solana(monkeypatch)                                  # le marché du coin, et les trades du trader
+    monkeypatch.setattr(c, "solana", solana)
+    monkeypatch.setattr(c, "lire_transaction", lambda x, *y: s.txs.get(x) or lire(x, *y))
+    marche = {"getMultipleAccounts", "getSignaturesForAddress", "getSlot", "getBlock"}
+    monkeypatch.setattr(c, "rpc", lambda methode, *x, **o: (s.rpc if methode in marche else rpc)(methode, *x, **o))
+
+    def au_prix_du_marche(*x):
+        banque.prix[COIN] = s.marche.prix * SOL
+        return recu(*x)
+    monkeypatch.setattr(banque, "recu", au_prix_du_marche)
+    b = demarrer(banque, monkeypatch)
+    b.p.sauver()
+    (c.ETAT.parent / "bons.json").write_text(json.dumps({
+        "heure": time.time(), "a_chercher": [], "personnes": [[3.5, 20, .2, [A]]]}))
+    q = b.preuves = p.Preuves(b)
+    q.debuts = {A: ("", time.time())}
+    q.e["copies"], q.e["reussi"] = [[time.time() - 86400 * (i % 3), .01, 3, 2, 60, "x", "y"] for i in range(33)], True
+
+    def regards(*ordres):
+        for ordre in ordres:
+            s.trade(A, **ordre)
+            q.relire()
+            faire(b, lambda: b.lancer(q.regarder()))
+        return b.p.positions.get(COIN), q.e["positions"].get(COIN)
+    ecrire(b, "/argent")
+    banque.sol[b.wallet.adresse] = 2 * SOL
+    surveiller(b)
+    faire(b, lambda: b.lancer(q.regarder()))
+    assert regards({"sol": 2})[0] is None                                 # pas encore de OUI
+    q.e.update(positions={}, deja={})
+    s.marche.soldes[A] = 0
+    assert "🧪 Trouvés sur tout le marché" in ecrire(b, "OUI")[0]
+    b.messages.clear()
+
+    vraie, fictive = regards({"sol": 2})
+    assert vraie["carnet"] and vraie["trader"] == A and fictive["vrai"] == 1 and juste(b, banque)
+    assert vraie["cout"] == pytest.approx(.06 + .00075, abs=1e-4)
+    entier = vraie["quantite"]
+    for _ in range(12):
+        s.marche.echange(test_carnet.C, sol=1)
+    vraie, fictive = regards({"part": .5})
+    assert vraie["quantite"] == pytest.approx(entier / 2, rel=.01) and fictive["vrai"] == pytest.approx(.5) and juste(b, banque)
+    surveiller(b)
+    assert b.p.positions[COIN]["quantite"] == vraie["quantite"]
+    assert regards({"part": 1}) == (None, None) and juste(b, banque)
+    gain, (texte,) = b.p.e["reel"]["traders"][c.CARNET]["parts"], [x for x in b.messages if "finie" in x]
+    assert .4 < gain < 1 and gain == pytest.approx(q.e["copies"][-1][1] / p.MISE, abs=.08) and texte.startswith("✅")
+    s.marche.soldes[A] = 0
+    assert regards({"sol": 2}) == (None, None)                            # une seule fois par coin
