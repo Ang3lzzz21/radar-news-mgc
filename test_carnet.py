@@ -152,6 +152,28 @@ def test_ventes(jeu):
     assert copies[A] > 0.5 and copies[B] == round(min(2, trois - 1) + k.RABAIS, 3) and moitie < m.prix
 
 
+def test_envoi_et_rachat(jeu):
+    """S'il envoie ses coins à un autre wallet, sa copie est finie, et c'est elle qui compte, même s'il en rachète. Mais un
+    plus gros rachat, sans rien avoir vendu ni envoyé, n'y change rien."""
+    m, gain = Marche(), lambda achat: round(m.prix / achat * k.COUT - 1 + k.RABAIS, 3)
+    jeu.trade(m, A, sol=2)
+    achat_a = m.prix
+    jeu.trade(m, B, sol=1)
+    achat_b = m.prix
+    jeu.trade(m, C, sol=10)
+    m.soldes[A] = 0
+    jeu.trade(m, A, sol=3)
+    gain_a = gain(achat_a)
+    assert jeu.copies() == {A: gain_a} and gain_a > 0.4
+    jeu.trade(m, B, sol=5)
+    jeu.trade(m, C, part=1)
+    jeu.trade(m, A, part=1)
+    assert B not in jeu.copies()
+    jeu.trade(m, B, part=1)
+    copies = jeu.copies()
+    assert (copies[A], copies[B]) == (gain_a, gain(achat_b))
+
+
 def test_grand_marche(jeu):
     """La réserve invisible compte dans le prix. Pas de copie sur un coin arrivé là en moins d'un quart d'heure."""
     m = Marche()

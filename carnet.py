@@ -176,13 +176,13 @@ class Coin:
 
 
 class Copie:
-    __slots__ = "mint", "debut", "prix", "achat", "part", "groupe", "reste", "recu", "fini", "regard"
+    __slots__ = "mint", "debut", "prix", "achat", "part", "groupe", "reste", "recu", "fini", "regard", "solde"
 
     def __init__(self, mint, debut, prix):
         self.mint, self.debut, self.prix = mint, debut, prix
         self.achat = self.recu = 0.0
         self.part = self.groupe = self.reste = 1.0  # ce que le trader garde, dont depuis notre dernière vente, et nous
-        self.fini, self.regard = False, 0
+        self.fini, self.regard, self.solde = False, 0, 0  # le solde du trader après son dernier échange
 
 
 class Carnet:
@@ -263,18 +263,26 @@ class Carnet:
 
     def echange(self, bloc, mint, c, qui, avant, apres, sol, copiable):
         p = c.tenus.get(qui)
+        if p and avant < 0.98 * p.solde:  # il en a envoyé à un autre wallet : pour le bot aussi, c'est une vente
+            p = self.il_vend(bloc, c, qui, p, 1 - avant / p.solde)
         if apres > avant:
             # Il en avait déjà ? Ce n'est pas un premier achat : la copie en cours continue, s'il y en a une.
-            if avant <= (apres - avant) / 2 and sol >= ENTREE and copiable and qui not in c.createurs:
+            if not p and avant <= (apres - avant) / 2 and sol >= ENTREE and copiable and qui not in c.createurs:
                 p = c.tenus[qui] = Copie(mint, bloc, c.prix)
                 self.nouveaux[qui] = True
                 self.plus_tard(bloc + RETARD, self.acheter, c, qui, p)
         elif p:
-            vendu = 1 - apres / avant
-            p.part *= 1 - vendu
-            self.plus_tard(bloc + RETARD, self.vendre, c, qui, p, vendu)
-            if p.part < 0.02:
-                del c.tenus[qui]
+            p = self.il_vend(bloc, c, qui, p, 1 - apres / avant)
+        if p:
+            p.solde = apres
+
+    def il_vend(self, bloc, c, qui, p, vendu):
+        """Rend la copie, s'il lui reste des coins."""
+        p.part *= 1 - vendu
+        self.plus_tard(bloc + RETARD, self.vendre, c, qui, p, vendu)
+        if p.part >= 0.02:
+            return p
+        del c.tenus[qui]
 
     # ------------------------------------------------ ce qu'aurait fait le bot
 
