@@ -299,8 +299,9 @@ def test_nouveau_wallet(jeu, monkeypatch):
     assert jeu.q.bons.keys() == {A, B} and neuf in jeu.q.debuts
 
 
-def test_chaine(jeu):
+def test_chaine(jeu, monkeypatch):
     """Une équipe vide chaque wallet dans le suivant. Quand le carnet la reconnaît, elle en est déjà au quatrième."""
+    monkeypatch.setattr(p, "ECHANGES", (1, 20))
     E, F, H = "E" * 44, "F" * 44, "H" * 44
     jeu.suivre((3.5, [A]))
 
@@ -319,6 +320,8 @@ def test_chaine(jeu):
     envoyer(D, C, err="x")                                        # … qui essaie C, puis…
     envoyer(D, B)
     jeu.q.debuts = {A: ("", time.time()), H: ("", -1)}            # … paie une plateforme, et enfin B
+    jeu.s.trade(C, sol=1)                                         # une publicité : ce n'est pas lui qui l'a faite
+    jeu.s.listes[D].insert(0, {**jeu.s.listes[C][0], "blockTime": time.time()})
 
     async def tout():
         jeu.q.relire()
@@ -339,14 +342,14 @@ def test_chaine(jeu):
     envoyer(D, F)
     asyncio.run(tout())
     assert jeu.s.questions[vus:] == [
-        ("getSignaturesForAddress", E), ("getTransaction", "s1020"), ("getSignaturesForAddress", D), ("getTransaction", "DF"),
+        ("getSignaturesForAddress", E), ("getTransaction", "s1030"), ("getSignaturesForAddress", D), ("getTransaction", "DF"),
         ("getSignaturesForAddress", F), ("getTransaction", "AF"), ("getSignaturesForAddress", F), ("getTransaction", "DF")]
     assert not jeu.q.bouges and jeu.q.debuts[F][0] == A and [*jeu.q.bons] == [A, E, D, B, F]
 
 
 def test_plus_loin(jeu, monkeypatch):
     """Il a payé son prochain wallet avant de revendre ses derniers coins : on lit alors plus loin, une seule fois."""
-    monkeypatch.setattr(p, "ECHANGES", 3)
+    monkeypatch.setattr(p, "ECHANGES", (1, 3))
     E, F = "E" * 44, "F" * 44
     jeu.suivre((3.5, [A]))
     jeu.s.txs.update(vieux=envoi(A, F), envoi=envoi(A, E))
@@ -515,11 +518,11 @@ def test_a_lire(jeu):
     jeu.suivre((4, [B, M]), (3, [A]), a_chercher=[C, D])
     jeu.q.debuts = {}
     jeu.q.relire()
-    assert [*jeu.q.a_lire()] == [(x, 0) for x in (B, A, M)] + [(x, -1) for x in (B, A, M)] + [
-        (x, 0) for x in (B, A, M)] + [(x, -p.ECHANGES) for x in (B, A, M)] + [(x, 0) for x in (C, D)]
+    assert [*jeu.q.a_lire()] == [(x, 0) for x in (B, A, M)] + [(x, -3) for x in (B, A, M)] + [
+        (x, 0) for x in (B, A, M)] + [(x, -20) for x in (B, A, M)] + [(x, 0) for x in (C, D)]
     jeu.q.remontes, jeu.q.profonds = {A: "a", B: "b", M: "m"}, {A, B, M}
     jeu.q.bouges = {M, C}                                         # celui-ci a payé quelqu'un depuis, C n'est plus suivi
-    assert [*jeu.q.a_lire()][3:5] == [(M, -1), (B, 0)]
+    assert [*jeu.q.a_lire()][3:5] == [(M, -3), (B, 0)]
     jeu.q.bouges.clear()
     jeu.q.debuts = {A: ("", 0), B: ("", 0), M: ("", 0), C: ("x", 0), D: ("", 0)}
     assert [*jeu.q.a_lire()] == [("x", 1)]

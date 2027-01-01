@@ -50,7 +50,8 @@ ENVOI = 0.05             # SOL : un plus petit virement non plus
 NIVEAUX = 3              # on cherche qui a payé un wallet, puis qui a payé ce compte-là, et ainsi de suite
 DEBUTS = 10_000          # wallets dont on retient le début, au moins
 DERNIERES = 40           # transactions d'un wallet suivi où l'on cherche à qui il a passé son argent, au plus
-ECHANGES = 20            # et parmi elles, échanges : certains paient leur prochain wallet avant d'avoir tout revendu
+ECHANGES = 3, 20         # et parmi elles, échanges : trois d'abord, pour retrouver vite le wallet du moment, puis vingt, car
+#                          certains paient leur prochain wallet bien avant d'avoir tout revendu
 CHAINE = 2 * 86400       # secondes : inutile de remonter plus loin
 MANQUES = "transaction introuvable", "transaction illisible", "trop tard", "prix introuvable"
 
@@ -66,6 +67,11 @@ def payeur(tx, compte):
     bouge[next(iter(bouge))] += meta["fee"] / c.LAMPORTS  # le premier compte a aussi payé les frais
     donneurs = [k for k, x in bouge.items() if x <= -ENVOI]
     return donneurs[0] if len(donneurs) == 1 and bouge.get(compte, 0) >= ENVOI else ""
+
+
+def signe(tx, wallet):
+    """Est-ce lui qui a fait cette transaction ?"""
+    return any(k["pubkey"] == wallet and k["signer"] for k in tx["transaction"]["message"]["accountKeys"])
 
 
 def soldes(tx):
@@ -240,9 +246,9 @@ class Preuves:
         et ainsi de suite, puis pareil pour tous les wallets actifs, qu'ils gagnent ou non. Niveau négatif : un wallet suivi,
         dont on veut savoir à qui il a passé son argent, et combien d'échanges relire pour ça."""
         yield from ((w, 0) for w in self.suivis if w not in self.debuts)
-        yield from ((w, -1) for w in self.bons if w not in self.remontes or w in self.bouges)
+        yield from ((w, -ECHANGES[0]) for w in self.bons if w not in self.remontes or w in self.bouges)
         yield from self.payeurs(self.suivis)
-        yield from ((w, -ECHANGES) for w in self.bons if w not in self.profonds)
+        yield from ((w, -ECHANGES[1]) for w in self.bons if w not in self.profonds)
         yield from self.payeurs(self.a_chercher)
 
     def payeurs(self, wallets):
@@ -297,19 +303,20 @@ class Preuves:
     async def remonter(self, wallet, echanges):
         """À qui a-t-il passé son argent ? Certaines équipes vident chaque wallet dans le suivant, parfois plusieurs fois par
         heure : quand le carnet les reconnaît, elles sont déjà plus loin. Ce suivant est alors suivi et lu à son tour, et
-        ainsi de suite jusqu'au wallet du moment. Pour y arriver vite, on ne lit d'abord que ce qui suit le dernier échange
-        de chacun."""
+        ainsi de suite jusqu'au wallet du moment."""
         self.bouges.discard(wallet)
-        liste, profond = await self.signatures(wallet, DERNIERES, ""), echanges > 1
+        liste, profond = await self.signatures(wallet, DERNIERES, ""), echanges == ECHANGES[1]
         for s in liste:
             if time.time() - (s["blockTime"] or 0) > CHAINE or not profond and s["signature"] == self.remontes.get(wallet):
                 break
             tx = None if s["err"] else await self.transaction(s["signature"])
-            if tx and soldes(tx):
+            if not tx or not signe(tx, wallet):
+                continue  # beaucoup de publicités lui envoient des tokens, ou presque rien
+            if soldes(tx):
                 echanges -= 1
                 if not echanges:
                     break
-            elif tx and (vers := c.destinataire(tx, wallet)) and vers not in self.debuts:
+            elif (vers := c.destinataire(tx, wallet)) and vers not in self.debuts:
                 self.noter(vers, *await self.debut(vers))
                 self.adopter(vers)
         self.remontes[wallet] = liste[0]["signature"] if liste else ""
