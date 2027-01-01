@@ -199,7 +199,8 @@ class Chercheur:
         debut, pause = time.time(), 5
         while True:
             pause_methode = PAUSE_RARES if methode in c.RARES else PAUSE
-            time.sleep(max(0, self.lectures.get(methode, 0) + pause_methode - time.time()))
+            while (attente := self.lectures.get(methode, 0) + pause_methode - time.time()) > 0:
+                time.sleep(attente)  # `preuves.py` lit aussi des transactions
             while self.occupe():
                 time.sleep(1)
             self.lectures[methode] = time.time()

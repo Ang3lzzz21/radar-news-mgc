@@ -824,5 +824,5 @@ def test_laisser_la_place(chaine, tmp_path):
     chaine.pauses.clear()
     for _ in range(2):                                  # le bot a besoin des listes pour voir un achat tout de suite
         x.lire("getSignaturesForAddress", BON, {"limit": 1})
-    assert chaine.pauses == [0, pytest.approx(h.PAUSE_RARES, abs=.2)] and h.PAUSE_RARES > h.PAUSE
+    assert chaine.pauses == [pytest.approx(h.PAUSE_RARES, abs=.2)] and h.PAUSE_RARES > h.PAUSE
     assert json.loads(json.dumps(x.e)) == x.e

@@ -19,6 +19,7 @@ import sys
 import time
 
 import carnet
+import chercheur
 import copieur as c
 
 DEPART = 10.0            # SOL fictifs
@@ -27,6 +28,7 @@ PAUSE = 0.8              # secondes entre deux regards : Solana accepte quarante
 #                          en pose déjà vingt
 COMPTES = 100            # comptes par question
 COPIES = 20              # dont ceux de tant de copies, au plus : trois chacune
+AUTRES = 20              # et de tant de wallets qui ne peuvent rien acheter pour l'instant, au moins
 ORDRE = 1.5              # secondes : le temps qu'un vrai ordre passe
 LISTES = 4               # listes de transactions demandées en dix secondes, au plus : les autres sont pour les traders du bot
 ESSAIS = 0, 0.6, 1.2, 2.5  # secondes avant chaque recherche de la transaction d'un wallet qui vient de payer
@@ -47,6 +49,9 @@ PREMIERES = 4            # transactions où l'on cherche le premier virement, au
 ENVOI = 0.05             # SOL : un plus petit virement non plus
 NIVEAUX = 3              # on cherche qui a payé un wallet, puis qui a payé ce compte-là, et ainsi de suite
 DEBUTS = 10_000          # wallets dont on retient le début, au moins
+DERNIERES = 40           # transactions d'un wallet suivi où l'on cherche à qui il a passé son argent, au plus
+ECHANGES = 20            # et parmi elles, échanges : certains paient leur prochain wallet avant d'avoir tout revendu
+CHAINE = 2 * 86400       # secondes : inutile de remonter plus loin
 MANQUES = "transaction introuvable", "transaction illisible", "trop tard", "prix introuvable"
 
 
@@ -144,6 +149,9 @@ class Preuves:
         self.bons = {}     # {wallet suivi : (t, un wallet de cette personne)}
         self.suivis = []   # ceux que le carnet nous a donnés, la meilleure personne d'abord
         self.a_chercher = []  # wallets actifs dont on ne sait pas encore qui les a payés
+        self.remontes = {}  # {wallet suivi dont on a lu les derniers virements : sa dernière transaction à ce moment-là}
+        self.bouges = set()  # ceux qui ont dépensé quelque chose depuis, et qu'il faut relire
+        self.profonds = set()  # ceux dont on a lu bien plus que les derniers
         self.heure = 0     # de la liste
         self.lamports = {}  # {wallet : (bloc, ce qu'il avait)}
         self.tour = 0      # par quel wallet commence la prochaine question
@@ -181,12 +189,16 @@ class Preuves:
             if date != self.lue:
                 liste = json.loads(self.liste.read_text(encoding="utf-8"))
                 self.lue, self.heure = date, liste["heure"]
-                self.bons = {w: (x[0], x[3][0]) for x in liste["personnes"] for w in x[3]}
+                # Le dernier wallet de chacun d'abord, puis l'avant-dernier : le prochain a sans doute été payé par eux.
+                self.bons = {x[3][i]: (x[0], x[3][0]) for i in range(max(len(x[3]) for x in liste["personnes"] or [[0] * 4]))
+                             for x in liste["personnes"] if i < len(x[3])}
                 self.suivis, self.a_chercher = [*self.bons], liste["a_chercher"]
                 payes = collections.Counter(qui for qui, _ in self.debuts.values())
                 for compte, (qui, depuis) in self.debuts.items():
                     if qui in self.bons and depuis >= 0 and payes[qui] <= carnet.PAYES_MAX:
                         self.bons.setdefault(compte, self.bons[qui])
+                self.remontes = {w: x for w, x in self.remontes.items() if w in self.bons}
+                self.profonds &= self.bons.keys()
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if time.time() - self.heure > LISTE_MAX:
@@ -225,9 +237,16 @@ class Preuves:
 
     def a_lire(self):
         """Les comptes dont on veut connaître le début, et leur niveau : les wallets qu'on suit, puis ceux qui les ont payés,
-        et ainsi de suite, puis pareil pour tous les wallets actifs, qu'ils gagnent ou non."""
+        et ainsi de suite, puis pareil pour tous les wallets actifs, qu'ils gagnent ou non. Niveau négatif : un wallet suivi,
+        dont on veut savoir à qui il a passé son argent, et combien d'échanges relire pour ça."""
         yield from ((w, 0) for w in self.suivis if w not in self.debuts)
-        for compte in self.suivis + self.a_chercher:
+        yield from ((w, -1) for w in self.bons if w not in self.remontes or w in self.bouges)
+        yield from self.payeurs(self.suivis)
+        yield from ((w, -ECHANGES) for w in self.bons if w not in self.profonds)
+        yield from self.payeurs(self.a_chercher)
+
+    def payeurs(self, wallets):
+        for compte in wallets:
             for niveau in range(NIVEAUX):
                 if compte and compte not in self.debuts:
                     yield compte, niveau
@@ -239,7 +258,10 @@ class Preuves:
             if suivants := [*itertools.islice(self.a_lire(), 10)]:
                 compte, niveau = suivants[self.rates % len(suivants)]
                 try:
-                    self.noter(compte, *await self.debut(compte, niveau))
+                    if niveau < 0:
+                        await self.remonter(compte, -niveau)
+                    else:
+                        self.noter(compte, *await self.debut(compte, niveau))
                 except Exception as e:
                     self.rates += 1  # on passe au suivant, et on y reviendra
                     if not isinstance(e, c.ErreurApi):
@@ -259,8 +281,7 @@ class Preuves:
                     depuis = 0
                 qui, recentes = "", [s for heure, s, erreur in reversed(liste) if not erreur and time.time() - heure < RECENT]
                 for signature in recentes[:PREMIERES] if niveau or depuis else ():
-                    qui = qui or payeur(await asyncio.to_thread(c.rpc, "getTransaction", signature, {
-                        "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1}), compte)
+                    qui = qui or payeur(await self.transaction(signature), compte)
                 return qui, depuis
             duree = liste[0][0] - liste[-1][0]
             if niveau and duree < GUICHET:
@@ -273,12 +294,50 @@ class Preuves:
             avant = page[-1]["signature"]
         return "", 0
 
+    async def remonter(self, wallet, echanges):
+        """À qui a-t-il passé son argent ? Certaines équipes vident chaque wallet dans le suivant, parfois plusieurs fois par
+        heure : quand le carnet les reconnaît, elles sont déjà plus loin. Ce suivant est alors suivi et lu à son tour, et
+        ainsi de suite jusqu'au wallet du moment. Pour y arriver vite, on ne lit d'abord que ce qui suit le dernier échange
+        de chacun."""
+        self.bouges.discard(wallet)
+        liste, profond = await self.signatures(wallet, DERNIERES, ""), echanges > 1
+        for s in liste:
+            if time.time() - (s["blockTime"] or 0) > CHAINE or not profond and s["signature"] == self.remontes.get(wallet):
+                break
+            tx = None if s["err"] else await self.transaction(s["signature"])
+            if tx and soldes(tx):
+                echanges -= 1
+                if not echanges:
+                    break
+            elif tx and (vers := c.destinataire(tx, wallet)) and vers not in self.debuts:
+                self.noter(vers, *await self.debut(vers))
+                self.adopter(vers)
+        self.remontes[wallet] = liste[0]["signature"] if liste else ""
+        if profond:
+            self.profonds.add(wallet)
+
+    def adopter(self, compte):
+        """Si le premier à l'avoir payé est une personne qu'on suit, c'est sans doute son prochain wallet."""
+        qui, depuis = self.debuts[compte]
+        if qui in self.bons and depuis >= 0 and [x for x, _ in self.debuts.values()].count(qui) <= carnet.PAYES_MAX:
+            self.bons.setdefault(compte, self.bons[qui])
+
     async def signatures(self, compte, nombre, avant):
         """Ses dernières transactions avant celle-là. Tout le reste du bot passe d'abord."""
         while time.time() < self.bot.priorite or not self.une_liste(LISTES // 2):
             await asyncio.sleep(1)
         return await asyncio.to_thread(c.rpc, "getSignaturesForAddress", compte, {
             "commitment": "confirmed", "limit": nombre, **({"before": avant} if avant else {})})
+
+    async def transaction(self, signature):
+        """Solana n'en montre qu'une par seconde, et le bot passe d'abord : la recherche de traders et nous nous partageons le
+        reste."""
+        heures = self.bot.chercheur.lectures
+        while (pause := max(self.bot.priorite, heures.get("getTransaction", 0) + chercheur.PAUSE) - time.time()) > 0:
+            await asyncio.sleep(pause)
+        heures["getTransaction"] = time.time()
+        return await asyncio.to_thread(c.rpc, "getTransaction", signature, {
+            "encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 1})
 
     async def repere(self):
         """Une transaction quelconque d'il y a huit jours, ou rien. Solana veut bien partir d'elle pour lire l'histoire de
@@ -309,11 +368,16 @@ class Preuves:
             await asyncio.sleep(PAUSE)
 
     async def regarder(self):
-        """Une seule question : les comptes de nos copies, puis les wallets qu'on peut copier, chacun son tour."""
+        """Une seule question : les comptes de nos copies, puis les wallets qui peuvent acheter, puis les autres, chacun son
+        tour. Un wallet trop vieux pour être copié, ou vide, paie souvent le suivant."""
         self.tour += 1
         positions = {mint: [p["compte"], *p["coffres"]] for mint, p in self.tranche(self.e["positions"].items(), COPIES)}
         comptes = [x for liste in positions.values() for x in liste]
-        wallets = self.tranche([w for w in self.bons if self.neuf(w)], COMPTES - len(comptes))
+        prets, autres = [], []
+        for w in self.bons:
+            (prets if self.neuf(w) and self.argent(w) >= carnet.ENTREE else autres).append(w)
+        wallets = self.tranche(prets, COMPTES - len(comptes) - AUTRES)
+        wallets += self.tranche(autres, COMPTES - len(comptes) - len(wallets))
         if not comptes and not wallets:
             return
         r = await asyncio.to_thread(c.rpc, "getMultipleAccounts", comptes + wallets, {
@@ -324,15 +388,24 @@ class Preuves:
         self.bloc = time.time(), bloc
         etats = dict(zip(comptes + wallets, r["value"]))
         for w in wallets:
-            a = etats[w]["lamports"] if etats[w] else 0
-            avant = self.lamports.get(w)
-            self.lamports[w] = bloc, a
-            if avant and avant[1] - a >= carnet.ENTREE * c.LAMPORTS:
-                self.bot.lancer(self.chercher(w, avant[0], bloc))
+            vu, avant = self.lamports.get(w, (0, 0))[0], self.argent(w)
+            self.lamports[w] = bloc, etats[w]["lamports"] if etats[w] else 0
+            apres = self.argent(w)
+            if not vu:
+                continue
+            if not self.neuf(w):
+                if avant - apres >= chercheur.ENVOI_MIN[0]:
+                    self.bouges.add(w)
+            elif avant - apres >= carnet.ENTREE or avant < carnet.ENTREE <= apres:  # il achète, ou vient d'être rempli
+                self.bot.lancer(self.chercher(w, vu, bloc))
         for mint, liste in positions.items():
             p = self.e["positions"].get(mint)
             if p and mint not in self.en_cours and liste == [p["compte"], *p["coffres"]] and bloc >= p["bloc"]:
                 self.suivre(mint, p, [etats[x] for x in liste])
+
+    def argent(self, wallet):
+        """Ce qu'il avait la dernière fois, en SOL. Jamais vu : on fait comme s'il en avait beaucoup, pour le regarder vite."""
+        return self.lamports[wallet][1] / c.LAMPORTS if wallet in self.lamports else 1e9
 
     def tranche(self, tous, place):
         """Tous s'il y a la place, sinon chacun son tour."""
@@ -379,18 +452,20 @@ class Preuves:
         return True
 
     async def relier(self, wallet, vers):
-        """Il envoie de l'argent à un compte. S'il est tout neuf, c'est sans doute son prochain wallet."""
-        if vers in self.bons or vers in self.debuts or not self.une_liste(1):
+        """Il envoie de l'argent à un compte. S'il est tout neuf, c'est sans doute son prochain wallet. Sinon, ou si Solana ne
+        répond pas, on regardera dans un moment qui l'a payé en premier."""
+        if vers in self.debuts:
             return
         try:
-            liste = await asyncio.to_thread(
+            liste = self.une_liste(1) and await asyncio.to_thread(
                 c.rpc, "getSignaturesForAddress", vers, {"commitment": "confirmed", "limit": 3}, patience=())
         except c.ErreurApi:
-            return
-        if len(liste) < 3 and wallet in self.bons:
+            liste = False
+        if liste is False or len(liste) > 2:
+            self.bouges.add(wallet)
+        else:
             self.noter(vers, wallet, time.time())
-            if [qui for qui, _ in self.debuts.values()].count(wallet) <= carnet.PAYES_MAX:
-                self.bons[vers] = self.bons[wallet]
+            self.adopter(vers)
 
     # ------------------------------------------------ acheter
 

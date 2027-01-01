@@ -6,6 +6,7 @@ import time
 import pytest
 
 import carnet as k
+import chercheur as h
 import copieur as c
 import preuves as p
 from test_carnet import A, B, C, D, M, Marche
@@ -19,7 +20,8 @@ class Solana:
     """Le marché d'un coin, et les questions auxquelles Solana répond."""
 
     def __init__(self, monkeypatch):
-        self.marche, self.bloc, self.lamports, self.txs, self.listes = Marche(), 1000, {}, {}, {}
+        self.marche, self.bloc, self.txs, self.listes = Marche(), 1000, {}, {}
+        self.lamports = {A: 10 ** 10, B: 10 ** 10}
         self.mayhem, self.createur, self.questions, self.panne, self.jupiter = 0, C, [], (), VIEUX
         self.apres = lambda: None  # ce qui se passe juste avant que l'ordre du bot arrive
         monkeypatch.setattr(c, "rpc", self.rpc)
@@ -116,7 +118,8 @@ class Jeu:
     def __init__(self, dossier, monkeypatch):
         monkeypatch.setattr(c, "ETAT", dossier / "copieur.json")
         self.s, self.taches, self.priorite, self.dossier = Solana(monkeypatch), [], 0, dossier
-        self.p, self.e = self, {}  # le bot
+        self.p, self.e, self.chercheur, self.lectures = self, {}, self, {}  # le bot, son portefeuille et sa recherche
+        monkeypatch.setattr(h, "PAUSE", 0)
         self.suivre((3.5, [A, B]))
         self.q = p.Preuves(self)
         self.q.debuts = {A: ("", time.time()), B: ("", time.time())}
@@ -296,13 +299,128 @@ def test_nouveau_wallet(jeu, monkeypatch):
     assert jeu.q.bons.keys() == {A, B} and neuf in jeu.q.debuts
 
 
+def test_chaine(jeu):
+    """Une équipe vide chaque wallet dans le suivant. Quand le carnet la reconnaît, elle en est déjà au quatrième."""
+    E, F, H = "E" * 44, "F" * 44, "H" * 44
+    jeu.suivre((3.5, [A]))
+
+    def envoyer(de, vers, **plus):
+        s = f"{de[0]}{vers[0]}"
+        jeu.s.txs[s] = envoi(de, vers)
+        for x in de, vers:
+            jeu.s.listes.setdefault(x, []).insert(0, {
+                "signature": s, "slot": 1001, "err": None, "blockTime": time.time(), **plus})
+    envoyer(A, F, blockTime=time.time() - p.CHAINE - 1)           # il y a trop longtemps
+    envoyer(A, E)
+    jeu.s.trade(E, sol=1)
+    jeu.s.listes[E][0]["blockTime"] = time.time()
+    envoyer(E, D)                                                 # E a tout revendu, puis envoie tout à D…
+    envoyer(D, H)
+    envoyer(D, C, err="x")                                        # … qui essaie C, puis…
+    envoyer(D, B)
+    jeu.q.debuts = {A: ("", time.time()), H: ("", -1)}            # … paie une plateforme, et enfin B
+
+    async def tout():
+        jeu.q.relire()
+        for _ in range(9):
+            if suivants := [x for x in jeu.q.a_lire() if x[1] == -1]:
+                await jeu.q.remonter(suivants[0][0], 1)
+    asyncio.run(tout())
+    assert [*jeu.q.bons] == [A, E, D, B] and {*jeu.q.bons.values()} == {(3.5, A)}
+    assert jeu.q.debuts[D][0] == E and C not in jeu.q.debuts and F not in jeu.q.debuts
+    vus = len(jeu.s.questions)
+    jeu.suivre((3.5, [A]))                                        # une nouvelle liste : rien à relire…
+    asyncio.run(tout())
+    assert len(jeu.s.questions) == vus and [*jeu.q.bons] == [A, E, D, B]
+    jeu.q.debuts.pop(B)
+    jeu.q.bouges = {E, D}                                         # … sauf ceux qui ont payé quelque chose depuis
+    jeu.s.trade(E, sol=1)
+    jeu.s.listes[E][0]["blockTime"] = time.time()
+    envoyer(D, F)
+    asyncio.run(tout())
+    assert jeu.s.questions[vus:] == [
+        ("getSignaturesForAddress", E), ("getTransaction", "s1020"), ("getSignaturesForAddress", D), ("getTransaction", "DF"),
+        ("getSignaturesForAddress", F), ("getTransaction", "AF"), ("getSignaturesForAddress", F), ("getTransaction", "DF")]
+    assert not jeu.q.bouges and jeu.q.debuts[F][0] == A and [*jeu.q.bons] == [A, E, D, B, F]
+
+
+def test_plus_loin(jeu, monkeypatch):
+    """Il a payé son prochain wallet avant de revendre ses derniers coins : on lit alors plus loin, une seule fois."""
+    monkeypatch.setattr(p, "ECHANGES", 3)
+    E, F = "E" * 44, "F" * 44
+    jeu.suivre((3.5, [A]))
+    jeu.s.txs.update(vieux=envoi(A, F), envoi=envoi(A, E))
+
+    def transaction(signature):
+        jeu.s.listes.setdefault(A, []).insert(0, {"signature": signature, "slot": 1, "err": None})
+    transaction("vieux")
+    jeu.s.trade(A, sol=1)
+    transaction("envoi")
+    jeu.s.trade(A, sol=1)
+    jeu.s.trade(A, part=1)
+    for s in jeu.s.listes[A]:
+        s["blockTime"] = time.time()
+    jeu.s.listes[E] = [{"signature": "envoi", "slot": 1, "err": None, "blockTime": time.time()}]
+    jeu.q.relire()
+    asyncio.run(jeu.q.remonter(A, 1))
+    assert jeu.q.remontes[A] == "s1030" and not jeu.q.profonds and (A, -3) in jeu.q.a_lire()
+    asyncio.run(jeu.q.remonter(A, 3))
+    assert [*jeu.q.bons] == [A, E] and F not in jeu.q.debuts and (A, -3) not in jeu.q.a_lire() and (E, -3) in jeu.q.a_lire()
+
+
+def test_partage(jeu, monkeypatch):
+    """Une transaction à la fois, en tout, et le bot passe d'abord."""
+    monkeypatch.setattr(h, "PAUSE", 1.5)
+    attendu = []
+
+    async def pause(s):
+        attendu.append(s)
+        jeu.priorite = 0
+        jeu.lectures["getTransaction"] -= s
+    monkeypatch.setattr(p.asyncio, "sleep", pause)
+    jeu.s.txs["x"] = 5
+    jeu.priorite, jeu.lectures = time.time() + 5, {"getTransaction": time.time()}
+    assert asyncio.run(jeu.q.transaction("x")) == 5 and attendu == [pytest.approx(5, abs=.1)]
+    assert asyncio.run(jeu.q.transaction("x")) == 5 and attendu[1:] == [pytest.approx(1.5, abs=.1)]
+
+
+@pytest.mark.parametrize("cas", ["Solana occupé", "trop de questions", "déjà servi"])
+def test_relier_plus_tard(jeu, monkeypatch, cas):
+    """On n'a pas pu savoir tout de suite si ce compte est neuf : on y reviendra."""
+    jeu.q.relire()
+    jeu.s.listes[C] = [{"signature": f"x{i}", "slot": i, "err": None, "blockTime": time.time()} for i in range(3)]
+    if cas == "Solana occupé":
+        jeu.s.panne = "getSignaturesForAddress",
+    elif cas == "trop de questions":
+        monkeypatch.setattr(p, "LISTES", 1)
+    asyncio.run(jeu.q.relier(A, C))
+    assert jeu.q.bouges == {A} and C not in jeu.q.debuts and C not in jeu.q.bons
+
+
+def test_reveil(jeu, monkeypatch):
+    """Un wallet vide est regardé moins souvent. S'il vient d'être rempli, il a peut-être déjà acheté."""
+    monkeypatch.setattr(p, "AUTRES", 1)
+    monkeypatch.setattr(p, "COMPTES", 2)
+    jeu.s.lamports[A], jeu.s.lamports[C] = 10 ** 7, 0
+    jeu.suivre((3.5, [A, B, C]))
+    jeu.q.debuts[C] = "", time.time()
+    jeu.regard(8)
+    vus = [x for _, quoi in jeu.s.questions[4:] for x in quoi]
+    assert vus.count(B) == 4 and vus.count(A) == vus.count(C) == 2
+    jeu.s.trade(A, sol=2)
+    jeu.s.lamports[A] = 5 * 10 ** 9
+    jeu.regard(2)
+    assert jeu.position["wallet"] == A
+
+
 def test_vieux_wallet(jeu):
     """Un vieux wallet n'est ni copié ni surveillé, un wallet dont on ne sait rien non plus."""
     for depuis in time.time() - p.NEUF - 1, 0, None:
         jeu.q.debuts = {A: ("", depuis)} if depuis is not None else {}
         jeu.trade(A, sol=2)
         jeu.s.marche.soldes[A] = 0
-        assert not jeu.position and not jeu.refus and not jeu.s.questions
+        assert not jeu.position and not jeu.refus and {m for m, _ in jeu.s.questions} == {"getMultipleAccounts"}
+        assert jeu.q.bouges == {A}                                # mais s'il a payé quelqu'un, on veut le savoir
     assert "Suivis en ce moment : 0." in jeu.q.bilan()
 
 
@@ -397,7 +515,12 @@ def test_a_lire(jeu):
     jeu.suivre((4, [B, M]), (3, [A]), a_chercher=[C, D])
     jeu.q.debuts = {}
     jeu.q.relire()
-    assert [*jeu.q.a_lire()] == [(x, 0) for x in (B, M, A, B, M, A, C, D)]
+    assert [*jeu.q.a_lire()] == [(x, 0) for x in (B, A, M)] + [(x, -1) for x in (B, A, M)] + [
+        (x, 0) for x in (B, A, M)] + [(x, -p.ECHANGES) for x in (B, A, M)] + [(x, 0) for x in (C, D)]
+    jeu.q.remontes, jeu.q.profonds = {A: "a", B: "b", M: "m"}, {A, B, M}
+    jeu.q.bouges = {M, C}                                         # celui-ci a payé quelqu'un depuis, C n'est plus suivi
+    assert [*jeu.q.a_lire()][3:5] == [(M, -1), (B, 0)]
+    jeu.q.bouges.clear()
     jeu.q.debuts = {A: ("", 0), B: ("", 0), M: ("", 0), C: ("x", 0), D: ("", 0)}
     assert [*jeu.q.a_lire()] == [("x", 1)]
     jeu.q.debuts["x"] = "y", 0
