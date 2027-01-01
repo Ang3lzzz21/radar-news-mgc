@@ -615,12 +615,23 @@ def test_beaucoup_de_wallets(jeu):
 
 
 def test_peu_de_listes(jeu, monkeypatch):
-    """Les listes de Solana sont rares : le bot en a besoin pour ses propres traders."""
+    """Les listes de Solana sont rares : le bot en a besoin pour ses propres traders. Quand trop de wallets achètent à la
+    fois, chacun attend donc son tour, mais pas trop longtemps."""
     monkeypatch.setattr(p, "LISTES", 1)
+    monkeypatch.setattr(p, "SUIVANT", 0)
+    monkeypatch.setattr(p, "PATIENCE", 0.05)
     jeu.trade(A, sol=2)
     jeu.trade(B, sol=1)
     assert [m for m, _ in jeu.s.questions].count("getSignaturesForAddress") == 1 and jeu.position
-    assert jeu.refus == {"transaction introuvable": 1} and jeu.priorite > time.time()
+    assert jeu.refus == {"trop d'achats en même temps": 1} and jeu.priorite > time.time()
+    assert "ou illisibles : 1" in jeu.q.bilan()
+    places = [False, False, True]
+    monkeypatch.setattr(p, "PATIENCE", 12)
+    monkeypatch.setattr(jeu.q, "une_liste", lambda: places.pop(0))
+    jeu.q.e.update(positions={}, deja={})
+    jeu.s.marche.soldes[A] = 0
+    jeu.trade(A, sol=2)
+    assert jeu.position and not places
 
 
 def test_serveur_en_retard(jeu):

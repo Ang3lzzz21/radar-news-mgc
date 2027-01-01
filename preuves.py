@@ -37,6 +37,7 @@ ESSAI, JOURS_ESSAI, GAIN_ESSAI = 30, 3, 0.05  # copies fictives finies, jours di
 #                          les trois pour les copier aussi avec du vrai argent
 LISTES = 4               # listes de transactions demandées en dix secondes, au plus : les autres sont pour les traders du bot
 ESSAIS = 0, 0.6, 1.2, 2.5  # secondes avant chaque recherche de la transaction d'un wallet qui vient de payer
+PATIENCE, SUIVANT = 12, 0.5  # secondes : quand trop de wallets achètent à la fois, chacun attend son tour, et pas plus
 RETARD_MAX = 25          # secondes après l'achat du trader : c'est trop tard
 MORT = 0.05              # une copie qui ne vaut plus que cette part de sa mise est perdue
 DUREE_MAX = 3 * 86400    # secondes : au-delà, on revend même s'il garde
@@ -58,7 +59,8 @@ DERNIERES = 40           # transactions d'un wallet suivi où l'on cherche à qu
 ECHANGES = 3, 20         # et parmi elles, échanges : trois d'abord, pour retrouver vite le wallet du moment, puis vingt, car
 #                          certains paient leur prochain wallet bien avant d'avoir tout revendu
 CHAINE = 2 * 86400       # secondes : inutile de remonter plus loin
-MANQUES = "transaction introuvable", "transaction illisible", "trop tard", "prix introuvable"
+MANQUES = ("transaction introuvable", "transaction illisible", "trop d'achats en même temps", "trop tard",
+           "prix introuvable")
 
 
 def payeur(tx, compte):
@@ -426,11 +428,13 @@ class Preuves:
 
     async def chercher(self, wallet, avant, bloc):
         """Ce wallet vient de payer quelque chose entre ces deux blocs : trouve quoi."""
-        nouvelles = []
+        nouvelles, fin = [], time.time() + PATIENCE
         for pause in ESSAIS:
             await asyncio.sleep(pause)
-            if not self.une_liste():
-                continue
+            while not self.une_liste():
+                if time.time() > fin:
+                    return self.refuser("trop d'achats en même temps")
+                await asyncio.sleep(SUIVANT)
             self.bot.priorite = max(self.bot.priorite, time.time() + 5)  # la recherche de traders laisse la place
             try:
                 liste = await asyncio.to_thread(
