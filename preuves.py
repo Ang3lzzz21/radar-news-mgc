@@ -44,6 +44,7 @@ ESSAI, JOURS_ESSAI, GAIN_ESSAI = 30, 3, 0.05  # copies fictives finies, jours di
 LISTES = 4               # listes de transactions demandées en dix secondes, au plus : les autres sont pour les traders du bot
 ESSAIS = 0, 0.6, 1.2, 2.5  # secondes avant chaque recherche de la transaction d'un wallet qui vient de payer
 PATIENCE, SUIVANT = 12, 0.5  # secondes : quand trop de wallets achètent à la fois, chacun attend son tour, et pas plus
+RECHERCHES = 3           # à la fois pour un même wallet, au plus : celui qui paie sans arrêt ne prend pas la place des autres
 RETARD_MAX = 25          # secondes après l'achat du trader : c'est trop tard
 MORT = 0.05              # une copie qui ne vaut plus que cette part de sa mise est perdue
 DUREE_MAX = 3 * 86400    # secondes : au-delà, on revend même s'il garde
@@ -177,6 +178,7 @@ class Preuves:
         self.tour = 0      # par quel wallet commence la prochaine question
         self.bloc = 0, 0   # (heure, bloc) de la dernière réponse prise en compte
         self.listes = []   # heures des dernières listes demandées
+        self.cherches = collections.Counter()  # {wallet : combien de recherches en cours}
         self.lues = {}     # {transaction déjà lue : son heure}
         self.en_cours = set()  # copies qu'on est en train d'acheter ou de vendre
         self.rates = 0     # débuts que Solana n'a pas voulu donner
@@ -423,7 +425,7 @@ class Preuves:
             elif avant - apres >= carnet.ENTREE or avant < carnet.ENTREE <= apres:  # il achète, ou vient d'être rempli
                 payeurs[w] = min(vu, payeurs.get(w, vu))
         for w, vu in payeurs.items():
-            self.bot.lancer(self.chercher(w, vu, bloc))
+            self.bot.lancer(self.chercher(w, vu))
         for mint, liste in positions.items():
             p = self.e["positions"].get(mint)
             if p and mint not in self.en_cours and liste == [p["compte"], *p["coffres"]] and bloc >= p["bloc"]:
@@ -445,26 +447,15 @@ class Preuves:
         parts = max(1, -(-len(tous) // place))
         return [x for i, x in enumerate(sorted(tous)) if i % parts == self.tour % parts]
 
-    async def chercher(self, wallet, avant, bloc):
-        """Ce wallet vient de payer quelque chose entre ces deux blocs : trouve quoi."""
-        nouvelles, fin = [], time.time() + PATIENCE
-        for pause in ESSAIS:
-            await asyncio.sleep(pause)
-            while not self.une_liste():
-                if time.time() > fin:
-                    return self.refuser("trop d'achats en même temps")
-                await asyncio.sleep(SUIVANT)
-            self.bot.priorite = max(self.bot.priorite, time.time() + 5)  # la recherche de traders laisse la place
-            try:
-                liste = await asyncio.to_thread(
-                    c.rpc, "getSignaturesForAddress", wallet, {"commitment": "confirmed", "limit": 5}, patience=())
-            except c.ErreurApi:
-                continue
-            nouvelles = [s for s in liste if s["slot"] > avant and not s.get("err") and s["signature"] not in self.lues]
-            if nouvelles:
-                break
-        else:
-            return self.refuser("transaction introuvable")
+    async def chercher(self, wallet, avant):
+        """Ce wallet vient de payer quelque chose après ce bloc : trouve quoi."""
+        if self.cherches[wallet] >= RECHERCHES:
+            return  # une recherche qui attend encore son tour verra aussi ce paiement
+        self.cherches[wallet] += 1
+        try:
+            nouvelles = await self.nouvelles(wallet, avant)
+        finally:
+            self.cherches[wallet] -= 1
         for s in reversed(nouvelles):
             self.lues[s["signature"]] = time.time()
             try:
@@ -477,6 +468,28 @@ class Preuves:
             elif vers := c.destinataire(tx, wallet):
                 await self.relier(wallet, vers)
         self.lues = {x: heure for x, heure in self.lues.items() if time.time() - heure < 600}
+
+    async def nouvelles(self, wallet, avant):
+        """Ses transactions après ce bloc. Solana met parfois quelques secondes à les montrer."""
+        fin = time.time() + PATIENCE
+        for pause in ESSAIS:
+            await asyncio.sleep(pause)
+            while not self.une_liste():
+                if time.time() > fin:
+                    self.refuser("trop d'achats en même temps")
+                    return []
+                await asyncio.sleep(SUIVANT)
+            self.bot.priorite = max(self.bot.priorite, time.time() + 5)  # la recherche de traders laisse la place
+            try:
+                liste = await asyncio.to_thread(
+                    c.rpc, "getSignaturesForAddress", wallet, {"commitment": "confirmed", "limit": 5}, patience=())
+            except c.ErreurApi:
+                continue
+            if nouvelles := [s for s in liste
+                             if s["slot"] > avant and not s.get("err") and s["signature"] not in self.lues]:
+                return nouvelles
+        self.refuser("transaction introuvable")
+        return []
 
     def une_liste(self, reserve=0):
         """Peut-on encore demander une liste de transactions, en en laissant autant pour plus urgent ?"""

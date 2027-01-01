@@ -655,6 +655,17 @@ def test_peu_de_listes(jeu, monkeypatch):
     assert jeu.position and not places
 
 
+def test_wallet_qui_paie_sans_arret(jeu):
+    """Il ne prend pas la place des autres : quelques recherches à la fois, puis les suivantes attendent."""
+    async def tout(n):
+        await asyncio.gather(*(jeu.q.chercher(A, 0) for _ in range(n)))
+    asyncio.run(tout(5))
+    assert jeu.refus == {"transaction introuvable": p.RECHERCHES}
+    jeu.s.trade(A, sol=2)
+    asyncio.run(tout(5))
+    assert jeu.position and not jeu.q.cherches[A]
+
+
 def test_serveur_en_retard(jeu):
     jeu.trade(A, sol=2)
     jeu.s.trade(A, part=1)
