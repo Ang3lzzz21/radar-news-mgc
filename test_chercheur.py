@@ -228,6 +228,12 @@ def test_passe_plus_ancien(chaine, x, monkeypatch):
     chaine.ailleurs = 0
     chaine.coins = 45                                   # tout son passé tient en une page et demie
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (45 coins)")
+    chaine.coins, chaine.fois, chaine.apres = 100, [4.0] * 70 + [2.0] * 30, [1.5] * 70 + [1.0] * 30
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (30 coins)")  # les anciens, trop vite montés : refusés
+    monkeypatch.setattr(h, "ANCIENS", 20)
+    assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (20 coins)")
+    chaine.coins, chaine.fois, chaine.apres = 45, [2.0], [1.0]
+    monkeypatch.setattr(h, "ANCIENS", 300)
     chaine.monnaie, chaine.lus = WSOL, []               # payer en SOL : la suite est lue sur son wallet, pas ailleurs
     assert x.etudier(BON)[:2] == (True, "+88% par copie, à 0% près (45 coins)") and x.compte == BON
 

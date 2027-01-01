@@ -1,5 +1,6 @@
 # Traders prometteurs, du meilleur au moins bon : le bot commence par eux. Avec une date : il a déjà été lu en entier,
 # et il faut attendre qu'il ait fait de nouveaux trades.
+A1c7xJm91qncDWLdYHAzCXojjMTCQ77U3tG1BzSrrqdF A1c7…rqdF
 # Vus sur au moins trois coins, au moment où Dgv3, AKzv, xGCX ou 6K9g les achetaient. « souple » : comme eux, il joue
 # des coins détenus par quelques wallets, et le bot doit accepter ces coins pour pouvoir le copier.
 5MY56WkDA5UsqzjgTHh12xpb5ASQMfhivaXQu456Pb9M 5MY5…Pb9M souple

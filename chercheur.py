@@ -42,6 +42,7 @@ MISE_MIN = 100           # dollars dans ce trade : sur 91 traders relus, les 11 
 SIGNATURES_MIN = 40
 PAGE = 1000              # transactions données par Solana d'un seul coup
 PAGES_AVANT = 2          # pages plus anciennes relues avant de retenir un trader
+ANCIENS = 300            # et s'il a toujours l'air bon, tant de ses derniers coins sont revus au vrai prix
 JOURS_MIN = 10           # durée couverte par ses 1 000 dernières transactions : en dessous, c'est un robot
 PAR_JOUR = 20, 10, 10    # au-delà de 20 transactions par jour, on en lit 10 : s'il fait vraiment plus de 10 trades par jour,
 #                          on l'écarte. Sur 7 900 traders lus, les bons en font presque tous moins de 6
@@ -587,7 +588,7 @@ class Chercheur:
     def remonter(self, wallet, trades, liste, derniere, moyens):
         """Était-il déjà bon avant ses 1 000 dernières transactions ? On l'a remarqué pour ses résultats récents, qui
         doivent souvent beaucoup à la chance : l'un d'eux, à +34 % par copie sur 21 coins, n'était qu'à +3 % sur 190."""
-        debut = derniere["blockTime"]  # avant, on ne relève plus les vrais prix : l'écart moyen suffit
+        debut = derniere["blockTime"]  # avant, l'écart moyen suffit pour l'instant
         for _ in range(PAGES_AVANT):
             page = self.lire("getSignaturesForAddress", self.compte, {"limit": PAGE, "before": derniere["signature"]})
             for s in page:
@@ -601,6 +602,8 @@ class Chercheur:
             if len(page) < PAGE or chances(gains) < c.CHANCE_ESSAI:
                 break
             derniere = page[-1]
+        if chances(gains) >= c.CHANCE_ESSAI:  # ses anciens coins s'envolaient-ils aussi ? L'un passait de +12 % à +8 %
+            gains = self.gains_reels(self.copiables(trades)[-ANCIENS:], **moyens)
         return gains
 
     # ------------------------------------------------------------ à quel prix serait-on arrivé ?
