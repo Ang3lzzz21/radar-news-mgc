@@ -1,0 +1,13 @@
+# Comme comme_serveur.py (liste d'une heure, notes gelees a 3 h) mais avec l'AGE du wallet et de la personne, et des n et t plus bas.   python comme_serveur2.py EPOQUES_TEST BLOC SORTIE.npz    env NMIN=5 TMIN=1
+import os; os.environ.setdefault("GEL", "3 h")
+import sys; sys.path.insert(0, "outils"); MOI = sys.argv[1:]; sys.argv = [sys.argv[0], "", "", ""]
+import numpy as np; from comme_serveur import *; ARGS = MOI
+def histoire():
+    Z = np.load("essai/hist_tout.npz"); u, e, n = Z["u"], Z["e"], Z["n"]; cle = (u.astype("u8") >> np.uint64(12)) << np.uint64(12) | e.astype("u8"); o = np.argsort(cle, kind="stable"); return cle[o], e[o].astype("i8"), np.r_[0, np.cumsum(n[o])]
+if __name__ == "__main__":
+    t0 = time.time(); TE = E_(ARGS[0]); F = [ARGS[1]]; W = float(os.environ.get("W", 7)); NM, TM = int(os.environ.get("NMIN", 5)), float(os.environ.get("TMIN", 1)); AGE = int(3600 / .2165); eps = [int(e) for e in open(F[0] + "_eps.txt").read().split()]; c_ = Causal(F, eps); b = c_.b; j = NOMS.index("ses ventes"); L = []; cle, eo, cn = histoire(); uw = c_.uw; ba = (uw.astype("u8") >> np.uint64(12)) << np.uint64(12); i0_ = np.searchsorted(cle, ba); vu = (i0_ < len(cle)) & ((cle[np.minimum(i0_, len(cle) - 1)] >> np.uint64(12)) << np.uint64(12) == ba); prem = np.where(vu, eo[np.minimum(i0_, len(cle) - 1)], 9999); print(f"{time.time() - t0:.0f} s", flush=True)
+    for e in TE:
+        a = e * 432000; lab, quand = c_.etiquettes(a); _, li = np.unique(lab, return_inverse=True); li = np.arange(len(li)) if os.environ.get("SEUL") else li; i0, i1 = np.searchsorted(b.s0, a - (W + 1) * J), np.searchsorted(b.s0, a + 432000); z0 = np.arange(i0, i1); w = c_.w[z0]; ok = (b.s0[z0] < a) | (quand[w] < b.s0[z0]) | (quand[w] >= 1 << 40)
+        z = c_.un_par(z0[ok], li); q = li[c_.w[z]]; nl = int(li.max()) + 1; n0 = np.bincount(q, minlength=nl); PN = Gel(b, z[n0[q] >= NM], q[n0[q] >= NM], j, W, nl); k = b.s0[z] >= a; z, q = z[k], q[k]; T_ = b.s0[z]; n, m, t = PN.note(q, T_ - AGE); k = (n >= NM) & (t >= TM); z, q, n, t, T_ = z[k], q[k], n[k], t[k], T_[k]
+        vx = cn[np.searchsorted(cle, ba | np.uint64(e - 7))] - cn[i0_]; pv = np.bincount(li, vx, minlength=nl); pf = np.full(nl, 9999); np.minimum.at(pf, li, prem); tw = np.bincount(li, minlength=nl); w = c_.w[z]; L.append((np.full(len(z), e), z, q, n, t, vx[w], pv[q], e - np.minimum(prem[w], e), e - np.minimum(pf[q], e), tw[q])); print(e, len(z), f"{time.time() - t0:.0f} s", flush=True)
+    A = [np.concatenate([l[k] for l in L]) for k in range(10)]; i = A[1].astype("i8"); np.savez(ARGS[2], e=A[0], q=A[2], n=A[3], t=A[4], vw=A[5], vp=A[6], aw=A[7], ap=A[8], tw=A[9], g=b.G[i, j], s=b.s0[i], c=b.X["mint"][i], X=b.X[i], G=b.G[i]); print(len(i), "achats", f"{time.time() - t0:.0f} s")

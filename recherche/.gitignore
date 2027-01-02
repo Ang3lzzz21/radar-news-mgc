@@ -1,0 +1,9 @@
+/dec/
+/env/
+/juge
+/lit_epoque
+/moisson/target/
+*.raw
+*.raw.tmp
+/essai/*
+!/essai/*.py
