@@ -106,5 +106,5 @@ Gain moyen par copie après 3 points de frais, avec les réglages publiés, et c
 
 - La semaine du 3 au 9 décembre est exceptionnelle : ne compte pas dessus.
 - Par tranche de cinq jours, 100 $ donnent 124 $ au milieu, et une fois sur trois une perte.
-- Décembre a servi à choisir les réglages, ses chiffres sont donc sans doute trop beaux. Octobre et novembre n'ont servi qu'à les vérifier.
+- Décembre et une partie de novembre ont servi à choisir les réglages : ces chiffres sont sans doute trop beaux. Les jours qui n'ont servi qu'à vérifier (10 octobre au 5 novembre, 13 au 21 novembre) donnent 296 copies à +7 %, et celles que les réglages écartent font 0 %.
 - **Rien n'est encore prouvé en direct** : pas de vrai argent pour l'instant.
