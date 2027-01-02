@@ -23,6 +23,7 @@ Date d'un bloc autour de décembre 2026, en secondes Unix : `1798656574 + (bloc 
 
 - `nouveau.py E1_E2` : les deux réglages, jour par jour ;
 - `par_seul.py "E1_E2 E3_E4"` : wallets seuls et équipes, nombre de coins, nombre de wallets ;
+- `tranches.py "E1_E2 E3_E4"` : le gain selon le nombre de coins, de wallets, le gain de la semaine et la preuve ;
 - `seuils.py "E1_E2 E3_E4"` : ce que seraient devenus 100 $ selon les seuils.
 
 Chaque copie est gardée dans `essai/neuf_E1_E2_….npy` : gain, t, coins, nombre de wallets, wallet, coin, jour, bloc de fin, bloc d'achat, personne, gain moyen de la semaine.

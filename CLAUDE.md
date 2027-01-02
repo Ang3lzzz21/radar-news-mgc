@@ -89,15 +89,22 @@ Qui contrôle le dépôt contrôle le serveur, donc l'argent qui s'y trouve. Ava
 
 ## Où on en est (2 janvier 2027)
 
-Gain moyen par copie, après 3 points de frais, avec les réglages publiés :
+Gain moyen par copie après 3 points de frais, avec les réglages publiés, et ce que 100 $ seraient devenus (mises de 3 %, dix copies à la fois au plus) :
 
-| Jours | Copies | Gain moyen |
-|---|---|---|
-| 8 au 17 octobre | 246 | +7 % |
-| 17 au 27 octobre | 12 | −3 % |
-| 3 au 9 décembre | 605 | +17 % |
-| 9 au 20 décembre | 129 | +15 % |
-| 20 au 29 décembre | 96 | +17 % |
-| 30 décembre au 1er janvier | 7 | −20 % |
+| Jours | Copies | Gain moyen | 100 $ |
+|---|---|---|---|
+| 10 au 19 octobre | 246 | +7 % | 156 $ |
+| 19 au 27 octobre | 12 | −3 % | 96 $ |
+| 28 octobre au 5 novembre | 4 | −38 % | 98 $ |
+| 5 au 12 novembre | 255 | 0 % | 89 $ |
+| 13 au 21 novembre | 34 | +15 % | 114 $ |
+| 21 novembre au 3 décembre | 61 | +36 % | 176 $ |
+| 3 au 9 décembre | 605 | +17 % | 818 $ |
+| 9 au 20 décembre | 129 | +15 % | 174 $ |
+| 20 au 29 décembre | 96 | +17 % | 158 $ |
+| 30 décembre au 1er janvier | 7 | −20 % | 96 $ |
 
-Novembre est à refaire : un premier calcul était faux, parce que le carnet y démarrait sans mémoire. Une partie de décembre a servi à choisir les réglages, donc ces chiffres sont sans doute trop beaux. **Rien n'est encore prouvé en direct** : pas de vrai argent pour l'instant.
+- La semaine du 3 au 9 décembre est exceptionnelle : ne compte pas dessus.
+- Par tranche de cinq jours, 100 $ donnent 124 $ au milieu, et une fois sur trois une perte.
+- Décembre a servi à choisir les réglages, ses chiffres sont donc sans doute trop beaux. Octobre et novembre n'ont servi qu'à les vérifier.
+- **Rien n'est encore prouvé en direct** : pas de vrai argent pour l'instant.
