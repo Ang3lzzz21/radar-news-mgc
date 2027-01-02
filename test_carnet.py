@@ -239,16 +239,16 @@ def test_personnes(tmp_path, monkeypatch):
     """Deux wallets payés par le même compte : une seule personne."""
     c = k.Carnet(tmp_path / "carnet.db")
     c.bloc = 5_000_100
-    noter(c, A, [.19] * 9)
-    noter(c, B, [.19] * 9)                                # les mêmes coins ne comptent qu'une fois
-    noter(c, B, [.19], debut=5_000_050, coins="encore")
+    noter(c, A, [.23] * 9)
+    noter(c, B, [.23] * 9)                                # les mêmes coins ne comptent qu'une fois
+    noter(c, B, [.23], debut=5_000_050, coins="encore")
 
     def bons(*debuts):
         c.b.executescript("DELETE FROM liens; DELETE FROM plateformes;")
         c.apprendre(debuts)
         return c.bons()
     (bon,), a_chercher = bons((A, D, 5), (B, D, 5))
-    assert bon[1:] == (10, .19, [B, A]) and k.NOTE_MIN < bon[0] < k.NOTE_SEUL and not a_chercher
+    assert bon[1:] == (10, .23, [B, A]) and k.NOTE_MIN < bon[0] < k.NOTE_SEUL and not a_chercher
     assert bons((A, D, 5), (B, "", 0)) == ([], [])        # à lui seul, il lui faut une meilleure note
     assert bons((A, D, 5)) == ([], [B])
     assert bons((A, D, 5), (B, E, 5), (E, D, 0))[0] == [(*bon[:3], [B, A, E])]  # E n'a encore rien acheté : on le surveille

@@ -66,8 +66,8 @@ COUT = 0.97 / 1.03       # ce qui reste après un achat et une vente…
 RABAIS = 0.03            # … moins trois points : c'est ce que les vrais ordres ont montré
 VENTE_MIN, RESTE_MIN, GAIN_MAX = 0.25, 0.20, 3  # les règles du bot (copieur.py)
 
-NOTE_MIN, COPIES_MIN = 2.5, 10  # pour être une bonne personne : t de Student prudent, et coins copiés en sept jours
-NOTE_SEUL = 3            # et si on ne lui connaît qu'un wallet : la chance y est plus fréquente que chez une équipe
+NOTE_MIN, COPIES_MIN = 3, 10  # pour être une bonne personne : t de Student prudent, et coins copiés en sept jours
+NOTE_SEUL = 3.5          # et si on ne lui connaît qu'un wallet : la chance y est plus fréquente que chez une équipe
 COPIES_MAX = 700         # au-delà, c'est un robot
 WALLETS_MAX = 200        # et là, une plateforme : une équipe qui vide chaque wallet dans le suivant en a parfois cent par semaine
 PAYES_MAX = 25           # là aussi : elle paie ses clients
