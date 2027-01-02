@@ -108,7 +108,7 @@ class Monde:
 @pytest.fixture
 def monde(monkeypatch):
     m = Monde(monkeypatch)
-    m.operation("NAISSANCE", NAISSANCE)
+    m.operation("NAISSANCE", {**NAISSANCE, "blockTime": time.time()})  # né à l'instant, même si d'autres tests sont passés avant
     asyncio.run(m.g.chercher())
     assert m.g.coins == m.sauve == {M: [R, pytest.approx(time.time(), abs=60)]}
     m.questions.clear()
